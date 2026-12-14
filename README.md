@@ -25,10 +25,10 @@ go run .
 ## Docker
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
-打开 `http://宿主机IP:9528/`。使用 host 网络，局域网 IP 自动识别，无需配置。
+镜像 `ghcr.io/chestacenut/tinggelizi:latest`（amd64 / arm64），自动拉取，无需本地构建。打开 `http://宿主机IP:9528/`。
 
 ## 配置
 

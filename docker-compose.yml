@@ -1,7 +1,6 @@
 services:
   tinggelizi:
-    build: .
-    image: tinggelizi:latest
+    image: ghcr.io/chestacenut/tinggelizi:latest
     container_name: tinggelizi
     restart: unless-stopped
     network_mode: host
