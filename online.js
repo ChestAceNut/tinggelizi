@@ -1,0 +1,1046 @@
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const query = $('lx-query');
+  const searchButton = $('lx-search');
+  const status = $('lx-status');
+  const empty = $('lx-empty');
+  const songs = $('lx-songs');
+  const playAll = $('lx-play-all');
+  const searchStorageKey = 'soundisle.online.search';
+  let currentSongs = [];
+  let restoredBase = '';
+  const searchAlert = $('lx-search-alert');
+  const password = $('lx-password');
+  const baseInput = $('lx-base');
+  const baseSave = $('lx-base-save');
+  const baseHint = $('lx-base-hint');
+  const sourceCount = $('lx-source-count');
+  const sourceList = $('lx-sources');
+  const sourceAlert = $('lx-source-alert');
+  const refreshButton = $('lx-source-refresh');
+  const importURL = $('lx-import-url');
+  const importButton = $('lx-import');
+  const uploadScript = $('lx-import-script');
+  const uploadButton = $('lx-upload');
+  const platforms = [...document.querySelectorAll('.lx-platforms button')];
+  const labels = { kw: '酷我', wy: '网易云', tx: 'QQ 音乐', kg: '酷狗', mg: '咪咕' };
+  let searchSeq = 0;
+  const pagination = $('lx-pagination');
+  const previousPage = $('lx-prev');
+  const nextPage = $('lx-next');
+  const pageLabel = $('lx-page');
+  const resultsBox = document.querySelector('.lx-results');
+  // Pagination jumps back to the top: reset the inner list scroller
+  // and the page itself, so the new page starts at its first row.
+  function scrollOnlineTop() {
+    if (resultsBox) resultsBox.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+  let sourceBusy = false;
+  // Navigation SSOT: view comes from index.html state.view (hash +
+  // body[data-view] are its mirrors); everything online-search lives
+  // here and tabs/platforms/placeholder are derived by paintNav().
+  const nav = { type: 'song', source: 'kw', query: '', page: 1, hasMore: false, detail: null, returnTo: null };
+  function paintNav() {
+    for (const b of typeButtons) b.setAttribute('aria-pressed', String(b.dataset.type === nav.type));
+    for (const b of platforms) b.setAttribute('aria-pressed', String(b.dataset.source === nav.source));
+    query.placeholder = nav.type === 'singer' ? '搜索歌手名' : nav.type === 'album' ? '搜索专辑名' : '搜索歌名、歌手或专辑';
+  }
+  function navSnapshot() { return { type: nav.type, source: nav.source, query: nav.query, page: nav.page }; }
+  let nowName = '';
+  const typeButtons = [...document.querySelectorAll('.lx-types button')];
+  const detailBox = $('lx-detail');
+  let baseLoaded = false;
+  const baseStorageKey = 'soundisle.lx.address';
+
+  async function request(path, options = {}) {
+    const headers = Object.assign({}, options.headers);
+    if (options.password) headers['X-LX-Password'] = options.password;
+    if (options.body) headers['Content-Type'] = 'application/json';
+    const response = await fetch(`/api/mihome/${path}`, {
+      method: options.method || 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.message || `请求失败（HTTP ${response.status}）`);
+      error.status = response.status;
+      if ((response.status === 401 || response.status === 409) && options.body?.target?.startsWith('speaker')) window.MiHome?.refreshState();
+      throw error;
+    }
+    return data;
+  }
+
+  function explain(node, error) {
+    node.textContent = error instanceof TypeError
+      ? '无法连接服务。'
+      : error.message;
+  }
+
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function coverBox(item, round = false) {
+    const box = element('span', 'lx-cover' + (round ? ' round' : ''));
+    if (item.cover) {
+      const image = new Image();
+      image.src = item.cover; image.alt = ''; image.loading = 'lazy'; image.width = 44; image.height = 44;
+      image.addEventListener('error', () => { box.textContent = (item.name || '♪').slice(0, 1); });
+      box.append(image);
+    } else box.textContent = (item.name || '♪').slice(0, 1);
+    return box;
+  }
+
+  // Row click plays on the current output device: body[data-output]
+  // mirrors state.output (the SSOT in index.html), same check the
+  // 下一首 button already uses. Buttons keep their explicit target.
+  function playOnCurrentOutput(song, preview, push) {
+    if (document.body.dataset.output === 'speaker') pushSong(song, push);
+    else previewSong(song, preview);
+  }
+
+  function renderSongs(list) {
+    songs.className = 'lx-songs';
+    currentSongs = list;
+    playAll.hidden = list.length === 0;
+    empty.hidden = list.length > 0;
+    empty.textContent = '暂无结果';
+    songs.replaceChildren(...list.map((song, index) => {
+      const item = element('li', 'lx-song');
+      const order = element('span', 'lx-index', String((nav.page - 1) * 20 + index + 1).padStart(2, '0'));
+      const text = element('div', 'lx-song-text');
+      const title = element('strong', '', song.name);
+      if (song.quality) title.append(element('span', 'lx-badge', song.quality));
+      const detail = element('small');
+      if (song.singer) {
+        const singerLink = element('button', 'lx-singer-link', song.singer);
+        singerLink.type = 'button';
+        singerLink.title = `查看歌手：${song.singer}`;
+        singerLink.addEventListener('click', () => openSingerSearch(song.singer));
+        detail.append(singerLink);
+        if (song.album) {
+          const albumLink = element('button', 'lx-singer-link', song.album);
+          albumLink.type = 'button';
+          albumLink.title = `查看专辑：${song.album}`;
+          albumLink.addEventListener('click', () => openAlbumSearch(song.album));
+          detail.append(document.createTextNode(' · '), albumLink);
+        }
+      } else detail.textContent = song.album || '未知歌手';
+      text.append(title, detail);
+      const duration = element('span', 'lx-dur', song.interval || '—');
+
+      const actions = element('div', 'lx-song-actions');
+      const preview = element('button', 'lx-act', '试听');
+      preview.type = 'button';
+      preview.setAttribute('aria-label', `本机试听：${song.name}`);
+      preview.addEventListener('click', () => previewSong(song, preview));
+      const push = element('button', 'lx-act lx-act-primary', '小爱');
+      push.type = 'button';
+      push.title = '小爱';
+      push.setAttribute('aria-label', `用音箱播放：${song.name}`);
+      push.addEventListener('click', () => pushSong(song, push));
+      const next = element('button', 'lx-act', '下一首');
+      next.type = 'button';
+      next.title = '下一首';
+      next.setAttribute('aria-label', `下一首播放：${song.name}`);
+      next.addEventListener('click', () => document.body.dataset.output === 'speaker' ? queueNextOnSpeaker(song, next) : queueSongs([song], next, true));
+      actions.append(next, preview, push);
+      item.title = `播放：${song.name}`;
+      item.addEventListener('click', (event) => {
+        if (event.target.closest('button')) return;
+        playOnCurrentOutput(song, preview, push);
+      });
+
+      if (nowName && song.name === nowName) {
+        item.classList.add('playing');
+        item.append(order, coverBox(song), text, element('span', 'lx-eq', '▂▄▆'), duration, actions);
+      } else item.append(order, coverBox(song), text, duration, actions);
+      return item;
+    }));
+  }
+
+  function paintPagination() {
+    pagination.hidden = !nav.query;
+    previousPage.disabled = nav.page <= 1;
+    nextPage.disabled = !nav.hasMore;
+    pageLabel.textContent = `第 ${nav.page} 页`;
+  }
+
+  function openEntitySearch(type, name, source) {
+    if (document.body.dataset.view !== 'online') location.hash = 'online';
+    nav.type = type;
+    if (source && labels[source]) nav.source = source;
+    nav.detail = null; nav.returnTo = null;
+    query.value = name;
+    paintNav();
+    runSearch(1);
+  }
+  const openSingerSearch = (name, source) => openEntitySearch('singer', name, source);
+  const openAlbumSearch = (name, source) => openEntitySearch('album', name, source);
+  function goBackFromDetail() {
+    const back = nav.returnTo;
+    nav.detail = null; nav.returnTo = null; detailBox.hidden = true;
+    if (back) {
+      nav.type = back.type; nav.source = back.source; query.value = back.query;
+      paintNav();
+      runSearch(back.page || 1);
+    } else runSearch(nav.page);
+  }
+
+  // In song search, a singer-name query also returns a singer entry card
+  // above the songs, so 热门歌曲/播放全部 is one click away.
+  function renderSingerEntry(items, term) {
+    if (!Array.isArray(items) || !items.length) return;
+    const needle = term.trim().toLowerCase();
+    const item = items.find((entry) => entry.name?.toLowerCase() === needle)
+      || items.find((entry) => entry.name?.toLowerCase().includes(needle) || needle.includes(entry.name?.toLowerCase() || '\0'));
+    if (!item) return;
+    const card = element('button', 'lx-singer-entry');
+    card.type = 'button';
+    card.setAttribute('aria-label', `打开歌手：${item.name}`);
+    const meta = element('span', 'lx-singer-entry-meta');
+    meta.append(element('strong', '', `歌手 · ${item.name}`),
+      element('small', '', [item.detail, '查看热门歌曲'].filter(Boolean).join(' · ')));
+    card.append(coverBox(item, true), meta, element('span', 'lx-singer-entry-go', '›'));
+    card.addEventListener('click', () => openEntity(item, navSnapshot()));
+    detailBox.replaceChildren(card);
+    detailBox.hidden = false;
+  }
+
+  async function runSearch(page = 1, opts = {}) {
+    const term = query.value.trim();
+    nav.query = term;
+    if (!term) {
+      searchAlert.textContent = '请输入搜索词。';
+      query.focus();
+      return;
+    }
+    if (nav.type === 'singer' || nav.type === 'album') return runEntitySearch(term, page, opts);
+    const token = ++searchSeq;
+    searchButton.disabled = true;
+    previousPage.disabled = true;
+    nextPage.disabled = true;
+    status.textContent = '搜索中…';
+    searchAlert.textContent = '';
+    try {
+      nav.detail = null; detailBox.hidden = true;
+      const [data, singerData] = await Promise.all([
+        request(`songs?q=${encodeURIComponent(term)}&source=${encodeURIComponent(nav.source)}&limit=20&page=${page}`),
+        page === 1
+          ? request(`discover?type=singer&q=${encodeURIComponent(term)}&source=${encodeURIComponent(nav.source)}&page=1`).catch(() => null)
+          : Promise.resolve(null)
+      ]);
+      if (token !== searchSeq) return;
+      const list = Array.isArray(data.songs) ? data.songs : [];
+      nav.query = term;
+      nav.page = Math.max(1, Number(data.page) || page);
+      nav.hasMore = Boolean(data.hasMore);
+      renderSongs(list);
+      renderSingerEntry(singerData?.items, term);
+      try { localStorage.setItem(searchStorageKey, JSON.stringify({ term, source: nav.source, page: nav.page })); } catch { /* search still works without storage */ }
+      paintPagination();
+      if (opts.scrollTop) scrollOnlineTop();
+      status.textContent = `第 ${nav.page} 页 · ${list.length} 首 · ${labels[nav.source] || nav.source}`;
+      if ($('side-lx').textContent.includes('未连接')) setLXStatus(true, '洛雪已连接');
+      if (!list.length && nav.page > 1) searchAlert.textContent = '没有更多结果。';
+    } catch (error) {
+      if (token !== searchSeq) return;
+      status.textContent = '搜索失败';
+      explain(searchAlert, error);
+      paintPagination();
+    } finally {
+      if (token === searchSeq) {
+        searchButton.disabled = false;
+        paintPagination();
+      }
+    }
+  }
+
+async function queueNextOnSpeaker(song, button) {
+    button.disabled = true;
+    const deviceId = window.MiHome?.selected || '';
+    // Optimistic: show in playlist instantly; server enqueues metadata
+    // immediately and resolves the stream URL in the background.
+    window.dispatchEvent(new CustomEvent('speaker-queue-optimistic', { detail: {
+      selectedDevice: deviceId,
+      name: song.name, artist: song.singer || '', album: song.album || '', cover: song.cover || '',
+      seconds: song.durationMs ? song.durationMs / 1000 : 0
+    } }));
+    try {
+      const data = await request('song', { method: 'POST', body: { id: song.id, target: 'speaker-next', deviceId } });
+      window.dispatchEvent(new CustomEvent('speaker-queue', { detail: data }));
+      searchAlert.textContent = '已加入待播：' + data.title;
+      window.dispatchEvent(new CustomEvent('mihome-notice', { detail: searchAlert.textContent }));
+    } catch (error) {
+      explain(searchAlert, error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function queueSongs(list, button, next = false) {
+    const tracks = list.filter(song => song.id).map(song => ({
+      name: song.name, singer: song.singer, album: song.album || '', searchId: song.id, cover: song.cover || ''
+    }));
+    if (!tracks.length) {
+      searchAlert.textContent = '结果已过期，请重新搜索。';
+      return;
+    }
+    button.disabled = true;
+    window.dispatchEvent(new CustomEvent('online-queue', { detail: { tracks, next } }));
+    button.disabled = false;
+    searchAlert.textContent = '已加入队列，正在获取播放地址…';
+    (async () => {
+      let failed = 0;
+      for (const track of tracks) {
+        if (!track.queueId) continue;
+        try {
+          const data = await request('song', { method: 'POST', body: { id: track.searchId } });
+          window.dispatchEvent(new CustomEvent('online-track-resolved', { detail: {
+            id: track.queueId, url: data.url, durationMs: data.durationMs, lyricId: data.lyricId || ''
+          } }));
+        } catch {
+          failed++;
+          window.dispatchEvent(new CustomEvent('online-track-failed', { detail: { id: track.queueId } }));
+        }
+      }
+      searchAlert.textContent = failed ? `${failed} 首解析失败。` : '';
+    })();
+  }
+
+  async function previewSong(song, button) {
+    button.disabled = true;
+    try {
+      const data = await request('song', { method: 'POST', body: { id: song.id } });
+      window.dispatchEvent(new CustomEvent('online-preview', {
+        detail: { url: data.url, name: song.name, singer: song.singer, durationMs: data.durationMs, lyricId: data.lyricId || '', album: data.album || '', cover: song.cover || '' }
+      }));
+      searchAlert.textContent = '';
+    } catch (error) {
+      explain(searchAlert, error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function pushSong(song, button) {
+    button.disabled = true;
+    button.textContent = '推送中';
+    const deviceId = window.MiHome?.selected || '';
+    try {
+      const data = await request('song', { method: 'POST', body: { id: song.id, target: 'speaker', deviceId } });
+      window.dispatchEvent(new CustomEvent('mihome-track-pushed', { detail: data }));
+      window.dispatchEvent(new CustomEvent('mihome-notice', { detail: `已推送到音箱：${data.title}` }));
+    } catch (error) {
+      explain(searchAlert, error);
+    } finally {
+      button.disabled = false;
+      button.textContent = '小爱';
+    }
+  }
+
+  function renderSources(list) {
+    sourceCount.textContent = list.length ? `${list.length} 个` : '暂无音源';
+    sourceList.replaceChildren(...list.map((entry) => {
+      const item = element('li', 'lx-source');
+      const failed = entry.status === 'failed';
+      const dot = element('span', 'lx-dot');
+      dot.dataset.state = failed ? 'error' : entry.enabled ? 'on' : 'off';
+      const text = element('div', 'lx-source-text');
+      const title = element('strong', '', [entry.name, entry.version ? `v${entry.version}` : ''].filter(Boolean).join(' '));
+      const detail = element('small', '', [
+        entry.author,
+        Array.isArray(entry.supported) && entry.supported.length ? `支持 ${entry.supported.join(' / ')}` : '',
+        failed && entry.error ? entry.error : ''
+      ].filter(Boolean).join(' · ') || (entry.enabled ? '已启用' : '未启用'));
+      text.append(title, detail);
+
+      const toggle = element('button', 'lx-switch');
+      toggle.type = 'button';
+      toggle.setAttribute('role', 'switch');
+      toggle.setAttribute('aria-checked', String(Boolean(entry.enabled)));
+      toggle.setAttribute('aria-label', `${entry.enabled ? '停用' : '启用'}音源：${entry.name}`);
+      toggle.title = entry.enabled ? '停用' : '启用';
+      toggle.addEventListener('click', () => toggleSource(entry, toggle));
+      item.append(dot, text, toggle);
+      return item;
+    }));
+  }
+
+  function setBaseHint(text, state) {
+    baseHint.textContent = text;
+    if (state) baseHint.dataset.state = state;
+    else delete baseHint.dataset.state;
+  }
+
+  function resetResults(message) {
+    searchSeq++;
+    nav.detail = null; detailBox.hidden = true;
+    songs.className = 'lx-songs';
+    songs.replaceChildren();
+    empty.hidden = false;
+    empty.textContent = message;
+    status.textContent = '';
+    nav.query = '';
+    currentSongs = [];
+    playAll.hidden = true;
+    pagination.hidden = true;
+  }
+
+  async function applyBase() {
+    const raw = baseInput.value.trim();
+    let parsed = null;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      parsed = null;
+    }
+    if (restoredBase && raw === restoredBase) {
+      try { localStorage.setItem(baseStorageKey, raw); } catch { /* no-op */ }
+      setBaseHint(`已连接 ${raw}`, 'ok');
+      return;
+    }
+    if (!raw || !parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+      setBaseHint('地址无效。', 'error');
+      baseInput.focus();
+      return;
+    }
+    baseSave.disabled = true;
+    baseSave.textContent = '连接中';
+    try {
+      const data = await request('lx', { method: 'POST', body: { address: raw } });
+      const address = data.address || raw;
+      baseInput.value = address;
+      try {
+        localStorage.setItem(baseStorageKey, address);
+      } catch {
+        /* storage can be unavailable; the address still applies this session */
+      }
+      setBaseHint(`已连接 ${address}`, 'ok');
+      resetResults('暂无结果');
+      await loadSources();
+    } catch (error) {
+      setBaseHint(error instanceof TypeError ? '无法连接服务。' : error.message, 'error');
+    } finally {
+      baseSave.disabled = false;
+      baseSave.textContent = '应用';
+    }
+  }
+
+  async function loadBase() {
+    if (baseLoaded) return;
+    baseLoaded = true;
+    let saved = '';
+    try {
+      saved = localStorage.getItem(baseStorageKey) || '';
+    } catch {
+      saved = '';
+    }
+    let address = '';
+    let serverSaved = false;
+    try {
+      const data = await request('lx');
+      address = data.address || '';
+      serverSaved = Boolean(data.saved);
+    } catch (error) {
+      setBaseHint(error.message, 'error');
+    }
+    // Server address is authoritative (saved file on the Go side);
+    // localStorage is only a cache. The one exception is migration:
+    // server still on the -lx default (nothing saved) while this
+    // browser holds an address from an older version.
+    if (saved && saved !== address && !serverSaved) {
+      baseInput.value = saved;
+      restoredBase = saved;
+      await applyBase();
+      return;
+    }
+    if (address) {
+      try { localStorage.setItem(baseStorageKey, address); } catch { /* cache only */ }
+    }
+    restoredBase = address;
+    baseInput.value = address;
+    if (address) setBaseHint(`当前：${address}`);
+    await loadSources();
+  }
+
+  function setLXStatus(connected, label) {
+    $('side-lx-dot').className = 'dot' + (connected ? ' on' : '');
+    $('side-lx').textContent = label;
+  }
+  async function loadSources() {
+    if (sourceBusy) return;
+    sourceBusy = true;
+    refreshButton.disabled = true;
+    try {
+      const data = await request('sources', { password: password.value.trim() });
+      const list = Array.isArray(data.sources) ? data.sources : [];
+      renderSources(list);
+      const enabled = list.filter((entry) => entry.enabled).length;
+      setLXStatus(true, enabled ? `洛雪音源 ${enabled} 个启用` : '洛雪已连接 · 音源未启用');
+      sourceAlert.textContent = '';
+    } catch (error) {
+      sourceList.replaceChildren();
+      explain(sourceAlert, error);
+      // Source management needs the lxserver admin password; search does not.
+      // Probe actual connectivity before claiming "未连接".
+      let connected = false;
+      try { connected = Boolean((await request('lx-status')).connected); } catch { connected = false; }
+      if (connected) {
+        sourceCount.textContent = error.status === 401 || error.status === 403 ? '需管理密码' : '已连接';
+        setLXStatus(true, '洛雪已连接'); // 401/403 只是源管理需密码，搜索可用即已连接
+      } else {
+        sourceCount.textContent = '未连接';
+        setLXStatus(false, '洛雪音源未连接');
+      }
+    } finally {
+      sourceBusy = false;
+      refreshButton.disabled = false;
+    }
+  }
+
+  async function toggleSource(entry, button) {
+    button.disabled = true;
+    try {
+      await request('source/toggle', {
+        method: 'POST', password: password.value.trim(),
+        body: { id: entry.id, enabled: !entry.enabled, allowUnsafe: Boolean(entry.requireUnsafe) }
+      });
+      sourceAlert.textContent = entry.enabled ? `已停用：${entry.name}` : `已启用：${entry.name}`;
+      await loadSources();
+    } catch (error) {
+      explain(sourceAlert, error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function importFromURL() {
+    const url = importURL.value.trim();
+    if (!url) {
+      sourceAlert.textContent = '先填入音源脚本地址。';
+      importURL.focus();
+      return;
+    }
+    importButton.disabled = true;
+    importButton.textContent = '导入中';
+    try {
+      const data = await request('source/import', {
+        method: 'POST', password: password.value.trim(), body: { url }
+      });
+      importURL.value = '';
+      sourceAlert.textContent = `已导入 ${data.filename || data.id || '音源'}。`;
+      await loadSources();
+    } catch (error) {
+      explain(sourceAlert, error);
+    } finally {
+      importButton.disabled = false;
+      importButton.textContent = '导入';
+    }
+  }
+
+  async function uploadScriptFile() {
+    const script = uploadScript.value;
+    if (!script.trim()) {
+      sourceAlert.textContent = '先粘贴音源脚本内容。';
+      uploadScript.focus();
+      return;
+    }
+    uploadButton.disabled = true;
+    uploadButton.textContent = '识别中';
+    try {
+      const data = await request('source/import', {
+        method: 'POST', password: password.value.trim(), body: { script }
+      });
+      uploadScript.value = '';
+      sourceAlert.textContent = `已导入 ${data.filename || data.id || '音源'}。`;
+      await loadSources();
+    } catch (error) {
+      explain(sourceAlert, error);
+    } finally {
+      uploadButton.disabled = false;
+      uploadButton.textContent = '识别并导入';
+    }
+  }
+
+  for (const button of platforms) {
+    button.addEventListener('click', () => {
+      nav.source = button.dataset.source;
+      paintNav();
+      if (query.value.trim()) runSearch(1);
+    });
+  }
+  playAll.addEventListener('click', () => queueSongs(currentSongs.slice(), playAll));
+  searchButton.addEventListener('click', () => runSearch(1));
+  previousPage.addEventListener('click', () => { if (nav.page > 1) runSearch(nav.page - 1, { scrollTop: true }); });
+  nextPage.addEventListener('click', () => { if (nav.hasMore) runSearch(nav.page + 1, { scrollTop: true }); });
+  refreshButton.addEventListener('click', loadSources);
+  baseSave.addEventListener('click', applyBase);
+  importButton.addEventListener('click', importFromURL);
+  uploadButton.addEventListener('click', uploadScriptFile);
+  query.addEventListener('keydown', (event) => { if (event.key === 'Enter') runSearch(1); });
+  baseInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      applyBase();
+    }
+  });
+  function renderEntities(items, kind) {
+    currentSongs = [];
+    playAll.hidden = true;
+    empty.hidden = items.length > 0;
+    empty.textContent = '暂无结果';
+    songs.className = 'lx-entities';
+    songs.replaceChildren(...items.map((item) => {
+      const cell = element('li');
+      const button = element('button', 'lx-entity');
+      button.type = 'button';
+      button.setAttribute('aria-label', `打开${kind === 'singer' ? '歌手' : kind === 'album' ? '专辑' : '榜单'}：${item.name}`);
+      button.append(coverBox(item, kind === 'singer'),
+        element('strong', '', item.name),
+        element('small', '', [item.singer, item.detail].filter(Boolean).join(' · ') || labels[nav.source] || ''));
+      button.addEventListener('click', () => openEntity(item, navSnapshot()));
+      cell.append(button);
+      return cell;
+    }));
+  }
+
+  async function runEntitySearch(term, page, opts = {}) {
+    const token = ++searchSeq;
+    searchButton.disabled = true;
+    status.textContent = '搜索中…';
+    searchAlert.textContent = '';
+    try {
+      const data = await request(`discover?type=${nav.type}&q=${encodeURIComponent(term)}&source=${encodeURIComponent(nav.source)}&page=${page}`);
+      if (token !== searchSeq) return;
+      nav.detail = null; detailBox.hidden = true;
+      nav.query = term;
+      nav.page = Math.max(1, Number(data.page) || page);
+      nav.hasMore = Boolean(data.hasMore);
+      const items = Array.isArray(data.items) ? data.items : [];
+      renderEntities(items, nav.type);
+      paintPagination();
+      if (opts.scrollTop) scrollOnlineTop();
+      status.textContent = `第 ${nav.page} 页 · ${items.length} 个${nav.type === 'singer' ? '歌手' : '专辑'} · ${labels[nav.source] || nav.source}`;
+    } catch (error) {
+      if (token !== searchSeq) return;
+      status.textContent = '搜索失败';
+      explain(searchAlert, error);
+      empty.hidden = false;
+      empty.textContent = '搜索不可用';
+      songs.replaceChildren();
+    } finally {
+      if (token === searchSeq) { searchButton.disabled = false; paintPagination(); }
+    }
+  }
+
+  async function pushAllSpeaker(list, button) {
+    const playable = list.filter((song) => song.id);
+    if (!playable.length) { searchAlert.textContent = '结果已过期。'; return; }
+    button.disabled = true;
+    const deviceId = window.MiHome?.selected || '';
+    try {
+      const first = await request('song', { method: 'POST', body: { id: playable[0].id, target: 'speaker', deviceId } });
+      window.dispatchEvent(new CustomEvent('mihome-track-pushed', { detail: first }));
+      let queued = 0;
+      for (const song of playable.slice(1)) {
+        if (window.MiHome?.selected !== deviceId) throw new Error('音箱已变化。');
+        window.dispatchEvent(new CustomEvent('speaker-queue-optimistic', { detail: {
+          selectedDevice: deviceId,
+          name: song.name, artist: song.singer || '', album: song.album || '', cover: song.cover || '',
+          seconds: song.durationMs ? song.durationMs / 1000 : 0
+        } }));
+        try {
+          const data = await request('song', { method: 'POST', body: { id: song.id, target: 'speaker-append', deviceId } });
+          window.dispatchEvent(new CustomEvent('speaker-queue', { detail: data }));
+          queued++;
+        } catch (error) {
+          if (error.status === 401 || error.status === 409) throw error;
+        }
+      }
+      searchAlert.textContent = `已推送到小爱：${first.title}${queued ? `，后续 ${queued} 首已排队` : ''}。`;
+    } catch (error) {
+      explain(searchAlert, error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function openEntity(item, returnTo) {
+    const token = ++searchSeq;
+    status.textContent = '加载中…';
+    searchAlert.textContent = '';
+    const path = item.kind === 'singer' ? 'artist' : item.kind === 'album' ? 'album' : 'chart';
+    try {
+      const data = await request(`${path}?id=${encodeURIComponent(item.id)}`);
+      if (token !== searchSeq) return;
+      const entity = data.artist || data.album || data.chart || item;
+      nav.detail = { kind: item.kind, entity };
+      nav.returnTo = returnTo || null;
+      if (item.kind === 'singer' || item.kind === 'album') {
+        // Detail content and type tab must agree (SSOT): opening a
+        // singer/album from anywhere selects that type tab.
+        nav.type = item.kind;
+        query.value = entity.name || item.name || query.value;
+        paintNav();
+      }
+      const list = Array.isArray(data.songs) ? data.songs : [];
+      const back = element('button', 'lx-back', item.kind === 'chart' ? '← 返回排行榜' : nav.returnTo?.type === 'song' ? '← 返回歌曲搜索' : '← 返回搜索结果');
+      back.type = 'button';
+      back.addEventListener('click', goBackFromDetail);
+      const head = element('div', 'lx-detail-head');
+      const meta = element('div', 'lx-detail-meta');
+      meta.append(element('h3', '', entity.name));
+      const sub = [entity.singer, item.kind === 'singer' ? `热门歌曲 ${list.length} 首` : `${list.length} 首`, entity.detail]
+        .filter(Boolean).join(' · ');
+      meta.append(element('p', '', sub));
+      const actions = element('div', 'lx-detail-actions');
+      const playLocal = element('button', 'lx-act lx-act-primary', '▶ 播放全部');
+      playLocal.type = 'button';
+      playLocal.addEventListener('click', () => queueSongs(list.slice(), playLocal));
+      const playSpeaker = element('button', 'lx-act', '推送小爱播放全部');
+      playSpeaker.type = 'button';
+      playSpeaker.addEventListener('click', () => pushAllSpeaker(list, playSpeaker));
+      actions.append(playLocal, playSpeaker);
+      meta.append(actions);
+      head.append(coverBox(entity, item.kind === 'singer'), meta);
+      detailBox.replaceChildren(back, head);
+      detailBox.hidden = false;
+      nav.page = 1;
+      nav.query = '';
+      pagination.hidden = true;
+      renderSongs(list);
+      empty.textContent = '暂无歌曲';
+      status.textContent = `${entity.name} · ${list.length} 首 · ${labels[nav.source] || nav.source}`;
+    } catch (error) {
+      if (token !== searchSeq) return;
+      status.textContent = '加载失败';
+      explain(searchAlert, error);
+    }
+  }
+
+
+  // ===== 排行榜：LX 布局（平台下拉 + 左榜单 + 右歌曲表分页） =====
+  const chartEls = {
+    source: $('chart-source'), sourceLabel: $('chart-source-label'), menu: $('chart-source-menu'),
+    name: $('chart-name'), count: $('chart-count'), boards: $('chart-boards'),
+    songs: $('chart-songs'), empty: $('chart-empty'), alert: $('chart-alert'),
+    playAll: $('chart-play-all'), pushAll: $('chart-push-all'),
+    pagination: $('chart-pagination'), pageLabel: $('chart-page-label'),
+    first: $('chart-first'), prev: $('chart-prev'), next: $('chart-next'), last: $('chart-last')
+  };
+  const chartPlatforms = [['wy', '网易云'], ['tx', 'QQ'], ['kg', '酷狗'], ['kw', '酷我'], ['mg', '咪咕']];
+  const chartSrcBadge = { wy: '网易', tx: 'QQ', kg: '酷狗', kw: '酷我', mg: '咪咕' };
+  const chartPageSize = 20;
+  let chartSource = 'wy';
+  let chartBoards = [];
+  let chartBoard = null;
+  let chartSongs = [];
+  let chartPage = 1;
+  let chartSeq = 0;
+  let chartLoaded = false;
+  // Derived view of the favorites SSOT in index.html; never toggled
+  // independently of it (the click below only sends the intent).
+  let chartFavorites = new Set();
+  window.addEventListener('favorites-changed', (event) => {
+    chartFavorites = new Set(event.detail?.searchIds || []);
+    if (chartSongs.length) renderChartPage();
+  });
+  window.dispatchEvent(new Event('favorites-request'));
+
+  // Shared action helpers report through searchAlert; mirror into the chart page.
+  new MutationObserver(() => { chartEls.alert.textContent = searchAlert.textContent; })
+    .observe(searchAlert, { childList: true, characterData: true, subtree: true });
+
+  function chartSetSource(source) {
+    chartSource = source;
+    chartEls.sourceLabel.textContent = (chartPlatforms.find(([id]) => id === source) || [])[1] || source;
+    for (const button of chartEls.menu.children) {
+      const selected = button.dataset.source === source;
+      button.setAttribute('aria-selected', String(selected));
+      button.querySelector('.chart-check').textContent = selected ? '✓' : '';
+    }
+  }
+  function chartCloseMenu() {
+    chartEls.menu.hidden = true;
+    chartEls.source.setAttribute('aria-expanded', 'false');
+  }
+  for (const [id, label] of chartPlatforms) {
+    const button = element('button', '', label);
+    button.type = 'button';
+    button.dataset.source = id;
+    button.setAttribute('role', 'option');
+    button.append(element('span', 'chart-check', ''));
+    button.addEventListener('click', () => {
+      chartCloseMenu();
+      if (id !== chartSource) { chartSetSource(id); loadChartBoards(); }
+    });
+    chartEls.menu.append(button);
+  }
+  chartSetSource(chartSource);
+  chartEls.source.addEventListener('click', () => {
+    const open = chartEls.menu.hidden;
+    chartEls.menu.hidden = !open;
+    chartEls.source.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('click', (event) => {
+    if (!chartEls.menu.hidden && !event.target.closest('.chart-source-wrap')) chartCloseMenu();
+  });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') chartCloseMenu(); });
+
+  async function loadChartBoards() {
+    const token = ++chartSeq;
+    chartBoard = null; chartSongs = []; chartPage = 1;
+    chartEls.name.textContent = '排行榜';
+    chartEls.count.textContent = '';
+    chartEls.playAll.hidden = true; chartEls.pushAll.hidden = true;
+    chartEls.pagination.hidden = true;
+    chartEls.songs.replaceChildren();
+    chartEls.empty.hidden = false;
+    chartEls.empty.textContent = '正在加载排行榜…';
+    chartEls.boards.replaceChildren();
+    try {
+      const data = await request(`charts?source=${encodeURIComponent(chartSource)}`);
+      if (token !== chartSeq) return;
+      chartBoards = Array.isArray(data.items) ? data.items : [];
+      chartLoaded = true;
+      renderChartBoards();
+      if (chartBoards.length) selectChartBoard(chartBoards[0]);
+      else chartEls.empty.textContent = '暂无排行榜';
+    } catch (error) {
+      if (token !== chartSeq) return;
+      chartEls.empty.textContent = '排行榜不可用';
+      explain(chartEls.alert, error);
+    }
+  }
+
+  function renderChartBoards() {
+    chartEls.boards.replaceChildren(...chartBoards.map((board, index) => {
+      const li = element('li');
+      const button = element('button', 'chart-board');
+      button.type = 'button';
+      button.dataset.id = board.id;
+      button.setAttribute('aria-current', String(chartBoard?.id === board.id));
+      button.append(element('span', 'chart-board-num', String(index + 1)),
+        element('span', 'chart-board-name', board.name));
+      button.addEventListener('click', () => selectChartBoard(board));
+      li.append(button);
+      return li;
+    }));
+  }
+
+  async function selectChartBoard(board) {
+    const token = ++chartSeq;
+    chartBoard = board;
+    chartPage = 1;
+    chartSongs = [];
+    renderChartBoards();
+    chartEls.name.textContent = board.name;
+    chartEls.count.textContent = '';
+    chartEls.playAll.hidden = true; chartEls.pushAll.hidden = true;
+    chartEls.pagination.hidden = true;
+    chartEls.songs.replaceChildren();
+    chartEls.empty.hidden = false;
+    chartEls.empty.textContent = `正在加载「${board.name}」…`;
+    try {
+      // lxserver returns up to 100 songs per page; gather the whole board
+      // (dedupe guards platforms that ignore the page parameter), then
+      // paginate 20 per page like LX Music.
+      const seen = new Set();
+      const all = [];
+      for (let page = 1; page <= 5; page++) {
+        const data = await request(`chart?id=${encodeURIComponent(board.id)}&page=${page}`);
+        if (token !== chartSeq) return;
+        const list = Array.isArray(data.songs) ? data.songs : [];
+        let added = 0;
+        for (const song of list) {
+          if (song.id && !seen.has(song.id)) { seen.add(song.id); all.push(song); added++; }
+        }
+        if (!data.hasMore || !added) break;
+      }
+      if (token !== chartSeq) return;
+      chartSongs = all;
+      chartEls.count.textContent = `· ${all.length} 首`;
+      chartEls.playAll.hidden = !all.length;
+      chartEls.pushAll.hidden = !all.length;
+      renderChartPage();
+    } catch (error) {
+      if (token !== chartSeq) return;
+      chartEls.empty.hidden = false;
+      chartEls.empty.textContent = '加载失败';
+      explain(chartEls.alert, error);
+    }
+  }
+
+  function chartAction(label, title, handler, primary = false, cls = '') {
+    const button = element('button', 'lx-act' + (primary ? ' lx-act-primary' : '') + (cls ? ' ' + cls : ''), label);
+    button.type = 'button';
+    button.title = title;
+    button.addEventListener('click', () => handler(button));
+    return button;
+  }
+
+  function renderChartPage() {
+    const pages = Math.max(1, Math.ceil(chartSongs.length / chartPageSize));
+    chartPage = Math.min(Math.max(1, chartPage), pages);
+    const start = (chartPage - 1) * chartPageSize;
+    const rows = chartSongs.slice(start, start + chartPageSize);
+    chartEls.empty.hidden = rows.length > 0;
+    if (!rows.length) chartEls.empty.textContent = '暂无歌曲';
+    window.tinggeliziMarquee?.cleanup(chartEls.songs);
+    chartEls.songs.replaceChildren(...rows.map((song, offset) => {
+      const rank = start + offset + 1;
+      const tr = element('tr', nowName && song.name === nowName ? 'playing' : '');
+      const rankCell = element('td', 'chart-rank' + (rank <= 3 ? ' top' : ''), String(rank));
+      const songCell = element('td');
+      const wrap = element('div', 'chart-song-cell');
+      const text = element('div', 'chart-song-text');
+      text.append(element('strong', '', song.name));
+      const badges = element('span', 'chart-badges');
+      badges.append(element('span', 'chart-badge chart-badge-src', chartSrcBadge[chartSource] || labels[chartSource] || ''));
+      if (song.quality) badges.append(element('span', 'chart-badge chart-badge-q', song.quality));
+      text.append(badges);
+      wrap.append(coverBox(song), text);
+      songCell.append(wrap);
+      const chartLink = (text, title, handler) => {
+        const link = element('button', 'lx-singer-link chart-cell-text song-marquee marquee-auto');
+        link.type = 'button';
+        if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(link, text);
+        else link.textContent = text;
+        link.title = title;
+        link.setAttribute('aria-label', title);
+        link.addEventListener('click', handler);
+        return link;
+      };
+      const singerCell = element('td', 'chart-col-singer');
+      if (song.singer) singerCell.append(chartLink(song.singer, `查看歌手：${song.singer}`, () => openSingerSearch(song.singer, chartSource)));
+      else singerCell.append(element('span', 'chart-cell-text', '—'));
+      const albumCell = element('td', 'chart-col-album');
+      if (song.album) albumCell.append(chartLink(song.album, `查看专辑：${song.album}`, () => openAlbumSearch(song.album, chartSource)));
+      else albumCell.append(element('span', 'chart-cell-text', '—'));
+      const timeCell = element('td', 'chart-col-time');
+      timeCell.append(element('span', 'chart-cell-text', song.interval || '—'));
+      const opsCell = element('td', 'chart-col-ops');
+      const ops = element('div', 'chart-ops');
+      const fav = element('button', 'chart-fav', chartFavorites.has(song.id) ? '♥' : '♡');
+      fav.type = 'button';
+      fav.title = '收藏';
+      fav.setAttribute('aria-label', `收藏：${song.name}`);
+      fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
+      fav.addEventListener('click', () => {
+        const on = !chartFavorites.has(song.id);
+        fav.textContent = on ? '♥' : '♡';
+        fav.setAttribute('aria-pressed', String(on));
+        window.dispatchEvent(new CustomEvent('online-favorite', { detail: {
+          favorite: on,
+          track: { name: song.name, singer: song.singer, album: song.album || '', searchId: song.id, cover: song.cover || '' }
+        } }));
+      });
+      const chartPreview = chartAction('试听', `本机试听：${song.name}`, (b) => previewSong(song, b));
+      const chartPush = chartAction('小爱', '小爱', (b) => pushSong(song, b), true);
+      ops.append(
+        chartPreview,
+        chartPush,
+        chartAction('下一首', '下一首', (b) =>
+          document.body.dataset.output === 'speaker' ? queueNextOnSpeaker(song, b) : queueSongs([song], b, true), false, 'chart-op-next'),
+        fav
+      );
+      opsCell.append(ops);
+      tr.title = `播放：${song.name}`;
+      tr.addEventListener('click', (event) => {
+        if (event.target.closest('button')) return;
+        playOnCurrentOutput(song, chartPreview, chartPush);
+      });
+      tr.append(rankCell, songCell, singerCell, albumCell, timeCell, opsCell);
+      return tr;
+    }));
+    chartEls.pagination.hidden = chartSongs.length <= chartPageSize;
+    chartEls.pageLabel.textContent = `第 ${chartPage} 页 / 共 ${pages} 页`;
+    chartEls.first.disabled = chartEls.prev.disabled = chartPage <= 1;
+    chartEls.next.disabled = chartEls.last.disabled = chartPage >= pages;
+  }
+  const chartGoPage = (page) => {
+    chartPage = page;
+    renderChartPage();
+    const wrap = document.querySelector('.chart-table-wrap');
+    if (wrap) wrap.scrollTop = 0;
+    if (window.innerWidth <= 680) window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+  chartEls.first.addEventListener('click', () => chartGoPage(1));
+  chartEls.prev.addEventListener('click', () => chartGoPage(chartPage - 1));
+  chartEls.next.addEventListener('click', () => chartGoPage(chartPage + 1));
+  chartEls.last.addEventListener('click', () => chartGoPage(Math.ceil(chartSongs.length / chartPageSize)));
+  chartEls.playAll.addEventListener('click', () => queueSongs(chartSongs.slice(), chartEls.playAll));
+  chartEls.pushAll.addEventListener('click', () => pushAllSpeaker(chartSongs.slice(), chartEls.pushAll));
+
+  // Favorites row click in speaker output: reuse pushSong so the
+  // deviceId/notice/queue handling stays in one place.
+  window.addEventListener('online-push', (event) => {
+    const detail = event.detail || {};
+    if (!detail.searchId) return;
+    pushSong({ id: detail.searchId, name: detail.name || '' }, element('button', '', '小爱'));
+  });
+
+  window.addEventListener('online-favorite-resolve', async (event) => {
+    const track = event.detail || {};
+    if (!track.queueId || !track.searchId) return;
+    try {
+      const data = await request('song', { method: 'POST', body: { id: track.searchId } });
+      window.dispatchEvent(new CustomEvent('online-track-resolved', { detail: {
+        id: track.queueId, url: data.url, durationMs: data.durationMs, lyricId: data.lyricId || ''
+      } }));
+    } catch {
+      window.dispatchEvent(new CustomEvent('online-track-failed', { detail: { id: track.queueId } }));
+    }
+  });
+
+  for (const button of typeButtons) {
+    button.addEventListener('click', () => {
+      nav.type = button.dataset.type;
+      nav.detail = null; nav.returnTo = null; detailBox.hidden = true;
+      paintNav();
+      if (query.value.trim()) runSearch(1);
+      else resetResults('暂无结果');
+    });
+  }
+  window.addEventListener('soundisle-now', (event) => {
+    const name = event.detail?.name || '';
+    if (name === nowName) return;
+    nowName = name;
+    for (const row of songs.querySelectorAll('.lx-song')) {
+      const title = row.querySelector('.lx-song-text strong');
+      row.classList.toggle('playing', Boolean(title) && title.firstChild?.textContent === nowName);
+    }
+  });
+
+  paintNav();
+  const startCharts = location.hash === '#charts';
+  if (startCharts) loadChartBoards();
+  try {
+    const saved = startCharts ? null : JSON.parse(localStorage.getItem(searchStorageKey) || 'null');
+    if (saved && typeof saved.term === 'string' && saved.term.trim() && labels[saved.source]) {
+      query.value = saved.term.trim().slice(0, 120);
+      nav.source = saved.source;
+      nav.type = 'song';
+      paintNav();
+      runSearch(Math.max(1, Math.min(10000, Number(saved.page) || 1)));
+    }
+  } catch { /* malformed or unavailable storage must not block search */ }
+  loadBase();
+  window.addEventListener('charts-open', () => {
+    loadBase();
+    if (!chartLoaded) loadChartBoards();
+  });
+  window.addEventListener('online-open', () => {
+    loadBase();
+    if (!query.value.trim() && document.body.dataset.view === 'online') query.focus();
+  });
+})();

@@ -1,0 +1,12 @@
+data/
+music/
+*.png
+!icon.png
+*.zip
+*.md
+*.patch
+*.txt
+*.sh
+*.cjs
+.sound-isle-lx-address
+%SystemDrive%/
