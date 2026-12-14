@@ -1,4 +1,6 @@
+.tinggelizi-lx-address
 .sound-isle-lx-address
+.tinggelizi-lx-admin-password
 .sound-isle-lx-admin-password
 speaker-bindings.json
 data/
@@ -10,6 +12,10 @@ ui-*.png
 *抓包*.md
 UI.patch
 VERIFICATION.txt
+*_test.go
+
+
+
 
 
 
