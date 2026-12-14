@@ -25,11 +25,10 @@ go run .
 ## Docker
 
 ```bash
-# 先把 docker-compose.yml 里的 STREAM_HOST 改为宿主机局域网 IP
 docker compose up -d --build
 ```
 
-打开 `http://宿主机IP:9528/`。端口：`9528` 网页，`9529` 音箱拉流。
+打开 `http://宿主机IP:9528/`。使用 host 网络，局域网 IP 自动识别，无需配置。
 
 ## 配置
 
@@ -37,7 +36,7 @@ docker compose up -d --build
 | --- | --- |
 | `LX_ADDRESS` | lxserver 地址（可选，默认走首次配置页） |
 | `LX_ADMIN_PASSWORD` | lxserver 管理员密码（可选） |
-| `STREAM_HOST` | 音箱拉流的局域网 IP（Docker 必填） |
+| `STREAM_HOST` | 音箱拉流 IP（可选，自动识别不对时才填） |
 | `BIND_ADDR` | 网页监听地址（默认 `127.0.0.1`） |
 | `DATA_DIR` | 数据目录（Docker 默认 `/data`） |
 

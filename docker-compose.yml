@@ -1,25 +1,12 @@
-# 听个栗子 Docker 部署（NAS）
-# 改一个地方再启动：STREAM_HOST 改成 NAS 的局域网 IP（音箱靠它拉流，必须填对）
-# LX_ADDRESS 不用填：首次打开网页在配置页填洛雪地址和自己的洛雪账号即可
 services:
   tinggelizi:
     build: .
     image: tinggelizi:latest
     container_name: tinggelizi
     restart: unless-stopped
-    ports:
-      - "9528:9528"   # 网页
-      - "9529:9529"   # 音箱拉流
+    network_mode: host
     environment:
       TZ: Asia/Shanghai
-      # 音箱能访问到的 NAS 局域网 IP，例如 192.168.8.141
-      STREAM_HOST: "192.168.1.100" # 改成你的 NAS 局域网 IP
-      # lxserver 地址可选种子（在 NAS 上就是 NAS IP:9527）；不填首次打开网页配置
-      # LX_ADDRESS: "http://NAS_IP:9527"  # 可选种子；不填走首次配置页
-      # LX_ADMIN_PASSWORD: ""   # 需要管理音源时填 lxserver 的 admin 密码
+      DATA_DIR: /data
     volumes:
-      - ./data:/data     # 米家登录会话、洛雪地址、播放模式（务必保留/备份）
-      # - ./music:/music # 本地音乐（可选，不用可删）
-    # 备选：host 网络（不用映射端口，STREAM_HOST 可不填会自动识别 NAS IP；
-    # 但端口直接占 NAS 的 9528/9529）。用 host 时删掉上面的 ports。
-    # network_mode: host
+      - ./data:/data
