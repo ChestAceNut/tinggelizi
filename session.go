@@ -252,7 +252,7 @@ func loadCredentialsMap(store credentialStore) (map[string]*persistedCredentials
 	if json.Unmarshal(data, &byUser) == nil {
 		valid := map[string]*persistedCredentials{}
 		for name, c := range byUser {
-			if c != nil && c.Version == 1 && c.DeviceID != "" && c.UserID != "" && (c.ServiceToken != "" || c.PassToken != "") {
+			if c != nil && c.Version == 1 && ((c.DeviceID != "" && c.UserID != "" && (c.ServiceToken != "" || c.PassToken != "")) || c.LoopType != nil) {
 				c.Owner = name
 				valid[name] = c
 			}

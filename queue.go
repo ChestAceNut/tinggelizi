@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -717,4 +720,43 @@ func (a *app) advanceSpeakerQueue(ctx context.Context, s *browserSession, auth *
 		return err == nil
 	}
 	return false
+}
+
+// playModeEndpoint is the per-user play-mode SSOT (official values:
+// 0 single, 1 list, 2 order, 3 shuffle). It works before MiHome login
+// and for local playback; when a speaker is selected it also syncs
+// player_set_loop to the device.
+func (a *app) playModeEndpoint(w http.ResponseWriter, r *http.Request) {
+	user, ok := a.currentUser(r)
+	if !ok {
+		rejected(w, http.StatusUnauthorized, "请先登录。")
+		return
+	}
+	s := a.sessionForUser(r.Context(), user)
+	if r.Method == http.MethodGet {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"loopType": s.desiredLoopTypeLocked(), "known": s.speakerLoopKnown})
+		return
+	}
+	var input struct {
+		LoopType int `json:"loopType"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || !validLoopType(input.LoopType) {
+		rejected(w, http.StatusBadRequest, "播放模式只能是 0 到 3。")
+		return
+	}
+	s.mu.Lock()
+	s.setDesiredLoopTypeLocked(input.LoopType)
+	a.mu.Lock()
+	a.saveCredentials(s)
+	a.mu.Unlock()
+	synced := false
+	if s.auth != nil && s.state.Selected != "" {
+		synced = a.syncSpeakerLoopLocked(r.Context(), s, s.auth, s.state.Selected) == nil
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "loopType": input.LoopType, "known": true, "loopSynced": synced})
 }

@@ -155,7 +155,28 @@ func (a *app) clearCredentialsFor(s *browserSession) {
 
 // Caller holds a.mu.
 func (a *app) saveCredentials(s *browserSession) {
-	if s.auth == nil || s.owner == "" {
+	if s.owner == "" {
+		return
+	}
+	if s.auth == nil {
+		// Play mode is per-user SSOT even before MiHome login: persist it
+		// in the same per-user record without inventing a MiHome session.
+		if !s.speakerLoopKnown || !validLoopType(s.speakerLoopType) {
+			return
+		}
+		if a.persistedByUser == nil {
+			a.persistedByUser = map[string]*persistedCredentials{}
+		}
+		entry := a.persistedByUser[s.owner]
+		if entry == nil {
+			entry = &persistedCredentials{Version: 1, Owner: s.owner}
+			a.persistedByUser[s.owner] = entry
+		}
+		loop := s.speakerLoopType
+		entry.LoopType = &loop
+		if err := saveCredentialsMap(a.credentials, a.persistedByUser); err != nil {
+			log.Printf("play mode save failed: %v", err)
+		}
 		return
 	}
 	next := &persistedCredentials{Version: 1, Owner: s.owner, DeviceID: s.auth.deviceID, UserID: s.auth.userID, ServiceToken: s.auth.serviceToken,
@@ -230,7 +251,7 @@ func (a *app) sessionForUser(ctx context.Context, user userIdentity) *browserSes
 		s.lastAccess = time.Now()
 		return s
 	}
-	if cred := a.persistedByUser[user.Name]; cred != nil {
+	if cred := a.persistedByUser[user.Name]; cred != nil && cred.ServiceToken != "" {
 		return a.restoreAccount(ctx, user.Name, cred)
 	}
 	if a.legacyPersisted != nil && (user.Admin || a.bindings().userInvolved(user.Name) || !a.bindings().any()) {
@@ -239,6 +260,9 @@ func (a *app) sessionForUser(ctx context.Context, user userIdentity) *browserSes
 		return a.restoreAccount(ctx, user.Name, cred)
 	}
 	s := &browserSession{owner: user.Name, lastAccess: time.Now(), state: signedOut(), credentialGeneration: a.credentialGeneration}
+	if cred := a.persistedByUser[user.Name]; cred != nil && cred.LoopType != nil && validLoopType(*cred.LoopType) {
+		s.speakerLoopType, s.speakerLoopKnown = *cred.LoopType, true
+	}
 	a.sessions[user.Name] = s
 	return s
 }
@@ -1315,6 +1339,8 @@ func newBootstrapApp(host string, provider xiaomi, media *mediaStore, lx *lxClie
 	mux.HandleFunc("POST /api/auth/change-password", a.authChangePassword)
 	mux.HandleFunc("POST /api/auth/logout", a.authLogout)
 	mux.HandleFunc("GET /api/auth/me", a.authMe)
+	mux.HandleFunc("GET /api/play-mode", a.playModeEndpoint)
+	mux.HandleFunc("POST /api/play-mode", a.playModeEndpoint)
 	mux.HandleFunc("GET /api/auth/users", a.authUsers)
 	mux.HandleFunc("GET "+api+"/bindings", a.bindingsEndpoint)
 	mux.HandleFunc("POST "+api+"/bindings", a.bindingsEndpoint)

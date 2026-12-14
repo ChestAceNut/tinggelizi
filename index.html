@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0e2233">
   <link rel="icon" href="/icon.png?v=20261215rename1" type="image/png">
   <link rel="apple-touch-icon" href="/icon.png?v=20261215rename1">
@@ -162,9 +162,28 @@ input[type="range"]:disabled { opacity:.4; cursor:default; }
 .switch .ico { width:14px; height:14px; }
 .now-back { display:inline-flex; align-items:center; gap:8px; min-height:42px; padding:0 13px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); }
 .now-back:hover { background:var(--soft); }
-.np-page { position:fixed; z-index:60; inset:0 0 var(--dock-height); max-width:none; margin:0; overflow-y:auto; overscroll-behavior:contain; padding:clamp(18px,3vw,40px); background:var(--paper); }
-.np-card { width:min(1180px,100%); min-height:0; margin:0 auto; }
+.np-page { position:fixed; z-index:85; inset:0; height:100vh; height:100dvh; max-width:none; margin:0; overflow:hidden; overscroll-behavior:none; touch-action:pan-y; display:flex; flex-direction:column; padding:calc(10px + env(safe-area-inset-top)) calc(clamp(16px,3vw,40px) + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(clamp(16px,3vw,40px) + env(safe-area-inset-left)); background:var(--paper); }
+.np-card { flex:1; min-height:0; width:min(1180px,100%); margin:0 auto; }
+.np-head { flex:none; display:flex; align-items:center; justify-content:space-between; width:min(1180px,100%); margin:0 auto; }
+.np-close,.np-output { display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 12px; border-radius:8px; color:var(--muted); font-size:14px; }
+.np-close:hover,.np-output:hover { background:var(--soft); color:var(--ink); }
+.np-close .ico,.np-output .ico { width:20px; height:20px; }
+.np-artist { margin:6px 0 0; color:var(--muted); font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.np-controls { flex:none; width:min(640px,100%); margin:8px auto 0; }
+.np-controls .transport { gap:26px; }
+.np-controls .transport .play { width:56px; height:56px; }
+.np-controls .transport .play .ico { width:22px; height:22px; }
+.np-controls .icon-button { width:48px; height:48px; }
+.mode-button { display:inline-flex; align-items:center; gap:5px; min-height:44px; padding:0 10px; border-radius:8px; color:var(--muted); font-size:13px; white-space:nowrap; }
+.mode-button:hover { background:var(--soft); color:var(--ink); }
+.mode-button .ico { width:18px; height:18px; }
+body[data-view="now"] .pet,body[data-view="now"] .player,body[data-view="now"] .sidenav { visibility:hidden; }
+.lyric-scroll { position:relative; scroll-behavior:auto; }
+.lyric-line .lyric-text { background:linear-gradient(to right,var(--accent) var(--wp,0%),var(--ink) var(--wp,0%)); -webkit-background-clip:text; background-clip:text; }
+.lyric-line.active .lyric-text { color:transparent; }
+.toast { z-index:97; }
 body[data-view="now"] { overflow:hidden; }
+html:has(body[data-view="now"]) { overflow:hidden; }
 body[data-view="charts"] .lx-searchbar,body[data-view="charts"] .lx-types,body[data-view="charts"] .lx-result-head { display:none; }
 body[data-view="now"] .player { bottom:0; }
 @media(max-width:370px) { .np-left { grid-template-columns:80px minmax(0,1fr); gap:13px; } .np-art { width:80px; } .np-title { font-size:24px; } .lyric-panel { min-height:190px; } }
@@ -192,7 +211,7 @@ body[data-view="now"] .player { bottom:0; }
 .queue-open:hover { border-color:var(--accent); color:var(--accent); }
 .queue-open .ico { width:16px; height:16px; }
 .queue-badge { min-width:20px; padding:1px 6px; border-radius:9px; background:var(--accent); color:#fff; font-size:11px; text-align:center; }
-.queue-pop { position:fixed; z-index:80; right:16px; bottom:calc(var(--dock-height) + 12px); width:min(340px,calc(100vw - 24px)); max-height:min(480px,70dvh); display:flex; flex-direction:column; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 16px 40px #292b2726; overflow:hidden; }
+.queue-pop { position:fixed; z-index:94; right:16px; bottom:calc(var(--dock-height) + 12px); width:min(340px,calc(100vw - 24px)); max-height:min(480px,70dvh); display:flex; flex-direction:column; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 16px 40px #292b2726; overflow:hidden; }
 .queue-pop[hidden] { display:none; }
 .queue-pop-head { display:flex; align-items:center; justify-content:space-between; padding:13px 16px 9px; }
 .queue-pop-head h2 { margin:0; font-size:15px; }
@@ -264,7 +283,7 @@ body[data-view="now"] .player { bottom:0; }
   .pet.settling .pet-body { animation:none; }
   .pet.dragging .pet-body { transform:scale(1.05); }
 }
-.pet-menu { position:fixed; z-index:91; width:176px; padding:6px; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 36px #292b272b; }
+.pet-menu { position:fixed; z-index:96; width:176px; padding:6px; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 36px #292b272b; }
 .pet-menu[hidden] { display:none; }
 .pet-menu button { display:flex; align-items:center; gap:9px; width:100%; padding:10px 12px; border-radius:8px; font-size:14px; text-align:left; color:#44473f; }
 .pet-menu button:hover { background:var(--soft); }
@@ -329,7 +348,9 @@ img,svg,video { max-width:100%; }
 .queue-pop { bottom:calc(var(--dock-height) + 12px + env(safe-area-inset-bottom)); }
 .pet { bottom:calc(var(--dock-height) + 18px + env(safe-area-inset-bottom)); }
 @media(pointer:coarse) {
-  .icon-button { width:42px; height:42px; }
+  button, [role="button"], tr, .lx-song { touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+  .lx-song, .chart-table tbody tr { user-select:none; -webkit-user-select:none; }
+  .icon-button { width:44px; height:44px; }
   .transport .play { width:44px; height:44px; }
   .queue-open,.queue-pop-head button,.queue-pop-foot button { min-height:42px; }
   .queue-remove { width:40px; height:40px; }
@@ -398,7 +419,8 @@ img,svg,video { max-width:100%; }
   .now-lyric { font-size:15px; }
   .now-lyric-next { font-size:12px; }
   .playback { grid-area:playback; width:100%; gap:2px; }
-  .transport { gap:18px; }
+  .transport { gap:10px; }
+  .mode-button { padding:0 6px; font-size:12px; }
   .output { grid-area:output; }
   .volume { display:none; }
   .queue-open { min-height:44px; padding:0 11px; }
@@ -412,15 +434,21 @@ img,svg,video { max-width:100%; }
   .pet-menu { width:min(196px,calc(100vw - 16px)); }
   .pet-menu button { min-height:48px; }
   /* 正在播放：单列 */
-  .np-page { inset:calc(67px + env(safe-area-inset-top)) 0 var(--dock-height); padding:16px 16px 24px; }
-  .np-card { grid-template-columns:minmax(0,1fr); gap:18px; }
-  .np-left { display:grid; grid-template-columns:104px minmax(0,1fr); align-items:center; gap:16px; }
-  .np-art { width:104px; }
-  .np-info { margin-top:0; }
-  .np-title { font-size:24px; }
-  .lyric-panel { height:auto; min-height:240px; border-left:0; border-top:1px solid var(--line); padding:16px 0 0; }
-  .lyric-scroll { padding:60px 4px 60px 0; }
-  .lyric-line { font-size:17px; padding:8px 0; }
+  .np-card { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:6px; align-items:stretch; }
+  .np-left { display:flex; flex-direction:column; align-items:center; text-align:center; min-height:0; }
+  .np-art { width:min(50vw,205px); flex:none; }
+  .np-info { margin-top:14px; max-width:100%; }
+  .np-title { font-size:22px; }
+  .np-artist { font-size:14px; }
+  .lyric-panel { height:auto; min-height:0; border-left:0; padding:8px 0 0; justify-content:flex-start; }
+  .lyric-label { display:none; }
+  .lyric-scroll { padding:38% 4px 38% 0; text-align:center; }
+  .lyric-line { font-size:17px; padding:8px 0; text-align:center; }
+  .lyric-line.active::before { display:none; }
+  .lyric-empty { text-align:center; }
+  input:not([type="range"]),select,textarea { font-size:16px !important; }
+  .queue-pop { bottom:calc(8px + env(safe-area-inset-bottom)); max-height:min(78dvh,560px); }
+  .toast { bottom:calc(18px + env(safe-area-inset-bottom)); }
   .toast { bottom:calc(var(--dock-height) + 14px + env(safe-area-inset-bottom)); }
   .source-modal { padding:0; align-items:flex-end; }
   .source-modal-card { width:100%; max-height:92dvh; border-radius:16px 16px 0 0; padding:18px 16px calc(6px + env(safe-area-inset-bottom)); }
@@ -433,16 +461,16 @@ img,svg,video { max-width:100%; }
   .queue-open { font-size:0; gap:5px; padding:0 10px; }
   .queue-open .queue-badge { font-size:11px; }
   .now-lyric { font-size:14.5px; }
-  .np-left { grid-template-columns:88px minmax(0,1fr); gap:13px; }
-  .np-art { width:88px; }
-  .np-title { font-size:21px; }
+  .np-art { width:min(52vw,210px); }
+  .np-title { font-size:20px; }
 }
 /* 横屏矮屏 */
 @media(max-height:500px) and (max-width:1024px) {
   :root { --dock-height:128px; }
   .sidenav { min-height:0; }
-  .np-art { max-width:220px; }
-  .lyric-panel { min-height:180px; }
+  .np-card { grid-template-columns:minmax(150px,220px) minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:20px; }
+  .np-art { width:100%; max-width:220px; }
+  .lyric-panel { min-height:0; }
   .pet-body { width:56px; height:50px; }
 }
 
@@ -493,6 +521,7 @@ img,svg,video { max-width:100%; }
 <body>
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-logo" viewBox="0 0 24 24"><path d="M5 14V10m4 7V7m4 13V4m4 12V8m3 5v-2" stroke-width="2.1"/></symbol>
+<symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 9 7 7 7-7"/></symbol>
     <symbol id="i-library" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="12.5" height="15" rx="2"/><path d="m20 6 1 12M7 9h5m-5 3.5h3"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h8m4-1 4 3-4 3z"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10m5.3 10V4M14.7 20v-8M20 20V7"/></symbol>
@@ -511,6 +540,7 @@ img,svg,video { max-width:100%; }
     <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zm12 .3a4 4 0 0 1 0 5.4m2.8-8a7.5 7.5 0 0 1 0 10.6"/></symbol>
     <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zm12 1 4 4m0-4-4 4"/></symbol>
     <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 3 4 4-4 4M3 10V9a2 2 0 0 1 2-2h16M7 21l-4-4 4-4m14 1v1a2 2 0 0 1-2 2H3"/></symbol>
+<symbol id="i-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h4l10 10h4m0 0-3-3m3 3-3 3M3 17h4l2.5-2.5M13.5 9.5 17 6h4m0 0-3-3m3 3-3 3"/></symbol>
     <symbol id="cover-coast" viewBox="0 0 300 300">
       <path fill="#29464d" d="M0 0h300v300H0z"/><circle fill="#e7ddbc" cx="197" cy="102" r="48"/>
       <path fill="#b5c2b6" d="M0 172c47-25 79-22 123 3 43 24 78 22 177-12v137H0z"/>
@@ -741,13 +771,26 @@ img,svg,video { max-width:100%; }
         </section>
       </div>
       <div class="page np-page" id="now-panel" aria-label="正在播放" hidden>
+        <div class="np-head">
+          <button type="button" class="np-close" id="np-close" aria-label="收起正在播放"><svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg>收起</button>
+          <button type="button" class="np-output" id="np-output" aria-label="切换播放输出"><svg class="ico" aria-hidden="true"><use href="#i-screen"/></svg><span id="np-output-text">本机</span></button>
+        </div>
         <section class="np-card">
           <div class="np-left">
             <div class="np-art" id="np-art" aria-hidden="true"></div>
-            <div class="np-info"><h2 class="np-title song-marquee" id="np-title"><span class="marquee-content"><span class="marquee-text">暂无播放</span></span></h2></div>
+            <div class="np-info"><h2 class="np-title song-marquee" id="np-title"><span class="marquee-content"><span class="marquee-text">暂无播放</span></span></h2><p class="np-artist" id="np-artist"></p></div>
           </div>
           <div class="lyric-panel"><p class="lyric-label">歌词</p><div class="lyric-scroll" id="lyric-scroll"><p class="lyric-empty">暂无歌词</p></div></div>
         </section>
+        <div class="np-controls">
+          <div class="scrub"><span class="numeric" id="np-elapsed">00:00</span><input type="range" id="np-seek" min="0" max="1" step="0.1" value="0" aria-label="播放进度"><span class="numeric" id="np-total">00:00</span></div>
+          <div class="transport">
+            <button class="icon-button" type="button" id="np-previous" aria-label="上一首"><svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg></button>
+            <button class="icon-button play" type="button" id="np-play" aria-label="播放"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></button>
+            <button class="icon-button" type="button" id="np-next" aria-label="下一首"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
+            <button class="mode-button" type="button" id="np-mode" aria-label="切换播放模式"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><span data-mode-label>顺序播放</span></button>
+          </div>
+        </div>
       </div>
       <noscript><p class="empty">需要启用 JavaScript</p></noscript>
     </main>
@@ -763,6 +806,7 @@ img,svg,video { max-width:100%; }
         <button class="icon-button" type="button" id="previous" aria-label="上一首" title="上一首"><svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg></button>
         <button class="icon-button play" type="button" id="play" aria-label="播放" title="播放"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></button>
         <button class="icon-button" type="button" id="next" aria-label="下一首" title="下一首"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
+        <button class="mode-button" type="button" id="mode-bottom" aria-label="切换播放模式"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><span data-mode-label>顺序播放</span></button>
       </div>
       <div class="scrub"><span class="numeric" id="elapsed">00:00</span><input type="range" id="seek" min="0" max="24" step="0.1" value="0" aria-label="播放进度"><span class="numeric" id="total">00:24</span></div>
     </div>
@@ -875,21 +919,46 @@ img,svg,video { max-width:100%; }
       const label = loopLabels[state.loopType] || '顺序播放';
       $('mode-text').textContent = label;
       $('queue-pop-mode').textContent = label;
-      setIcon($('mode'), state.loopType === 2 ? 'i-list' : 'i-repeat');
-      $('mode').title = `当前${label}，点击切换播放模式`;
-      $('queue-pop-mode').title = $('mode').title;
+      document.querySelectorAll('[data-mode-label]').forEach((n) => { n.textContent = label; });
+      const icon = state.loopType === 2 ? 'i-list' : state.loopType === 3 ? 'i-shuffle' : 'i-repeat';
+      for (const id of ['mode', 'mode-bottom', 'np-mode']) { const b = $(id); if (b) { setIcon(b, icon); b.title = `当前${label}，点击切换播放模式`; b.setAttribute('aria-label', b.title); } }
+      $('queue-pop-mode').title = `当前${label}，点击切换播放模式`;
     }
     // The server owns the speaker mode. Local choices made before selecting
     // a speaker may seed an unset preference, never overwrite a known one.
     let loopSeedAttempted = false;
-    function setLoopMode(value, syncSpeaker = true) {
+    function setLoopMode(value) {
       if (![0, 1, 2, 3].includes(value)) return;
       state.loopType = value;
       try { localStorage.setItem('tinggelizi.loopType', String(value)); } catch { /* 忽略 */ }
       paintLoopMode();
-      if (syncSpeaker && state.speaker) speakerControl('loop', value);
+      // Server is the SSOT (per user, persisted); it also syncs
+      // player_set_loop when a speaker is selected.
+      fetch('/api/play-mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loopType: value }) })
+        .then((r) => { if (!r.ok) throw new Error('mode save failed'); })
+        .catch(() => toast('播放模式保存失败'));
     }
+    // Load server mode on start; seed it once from this browser if unset.
+    fetch('/api/play-mode').then((r) => r.ok ? r.json() : null).then((data) => {
+      if (!data) return;
+      if (data.known && [0, 1, 2, 3].includes(data.loopType)) {
+        state.loopType = data.loopType;
+        try { localStorage.setItem('tinggelizi.loopType', String(data.loopType)); } catch { /* 忽略 */ }
+        paintLoopMode();
+      } else if (localStorage.getItem('tinggelizi.loopType') !== null) {
+        setLoopMode(state.loopType);
+      }
+    }).catch(() => {});
     const $ = (id) => document.getElementById(id);
+    // Tap guard: a scroll swipe must not become a row/button click.
+    let tapStart = null;
+    document.addEventListener('pointerdown', (e) => { tapStart = { x: e.clientX, y: e.clientY, t: Date.now() }; }, { capture: true, passive: true });
+    function isTap(event) {
+      if (!tapStart || event.pointerType === 'mouse' && !tapStart) return true;
+      const moved = Math.hypot(event.clientX - tapStart.x, event.clientY - tapStart.y);
+      return moved < 12 && Date.now() - tapStart.t < 800;
+    }
+    window.tinggeliziIsTap = isTap;
     const media = $('audio');
     const player = $('player');
     const seek = $('seek');
@@ -938,9 +1007,13 @@ img,svg,video { max-width:100%; }
       if (!first) return;
       content.classList.remove('is-overflowing');
       content.querySelectorAll(':scope > .marquee-text[aria-hidden="true"]').forEach((node) => node.remove());
+      content.style.width = 'max-content';
+      content.style.maxWidth = 'none';
       first.style.maxWidth = 'none';
-      const textWidth = first.scrollWidth;
+      const textWidth = first.getBoundingClientRect().width;
       first.style.maxWidth = '';
+      content.style.width = '';
+      content.style.maxWidth = '';
       if (marqueeReduced.matches || textWidth <= container.clientWidth + 1) return;
       const auto = container.classList.contains('marquee-auto');
       const gap = container === npTitle ? 64 : auto ? 32 : 48;
@@ -991,8 +1064,11 @@ img,svg,video { max-width:100%; }
       }
     };
     if (document.fonts?.ready) document.fonts.ready.then(() => marqueeEls.forEach(marqueeMeasure));
+    window.addEventListener('resize', () => marqueeEls.forEach(marqueeMeasure));
+    window.addEventListener('orientationchange', () => setTimeout(() => marqueeEls.forEach(marqueeMeasure), 120));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') marqueeEls.forEach(marqueeMeasure); });
     marqueeReduced.addEventListener?.('change', () => marqueeEls.forEach(marqueeMeasure));
-    function setNowTitle(title) { setMarqueeText(npTitle, title); }
+    function setNowTitle(title) { setMarqueeText(npTitle, title); const a=$('np-artist'); if(a) a.textContent=state.nowArtist||''; }
     let activeMedia = '', attempt = 0, toastTimer, volumeSend, localId = 0, onlineId = 0;
     const lyricScroll = $('lyric-scroll');
     const lyricState = { key: '', lines: [], active: -1, request: 0, retryAt: 0 };
@@ -1025,12 +1101,24 @@ img,svg,video { max-width:100%; }
       }).then(data => {
         if (request !== lyricState.request || key !== lyricState.key) return;
         const lines = [];
+        let offsetSec = 0;
+        const stampOf = (m, sec) => Number(m) * 60 + Number(sec);
         String(data.lyric || '').split(/\r\n|\r|\n/).forEach(raw => {
-          const match = raw.match(/^\[(\d{1,3}):(\d{1,2}(?:\.\d{1,3})?)\](.*)$/);
-          if (!match || !match[3].trim()) return;
-          const stamp = Number(match[1]) * 60 + Number(match[2]);
-          lines.push({ stamp, text: match[3].trim() });
+          const off = raw.match(/^\[offset:\s*([+-]?\d+(?:\.\d+)?)\s*\]/i);
+          if (off) { offsetSec = Number(off[1]) / 1000; return; }
+          const stamps = [...raw.matchAll(/\[(\d{1,3}):(\d{1,2}(?:\.\d{1,3})?)\]/g)];
+          if (!stamps.length) return;
+          let rest = raw.slice(stamps[stamps.length - 1].index + stamps[stamps.length - 1][0].length);
+          // Enhanced/word LRC: <mm:ss.xx>word or inline [mm:ss.xx]word
+          const words = [];
+          const wordRe = /[<\[](\d{1,3}):(\d{1,2}(?:\.\d{1,3})?)[>\]]([^<\[]*)/g;
+          let wm;
+          while ((wm = wordRe.exec(rest))) { if (wm[3]) words.push({ stamp: stampOf(wm[1], wm[2]), text: wm[3] }); }
+          const text = (words.length ? words.map(w => w.text).join('') : rest.replace(/<[^>]*>/g, '')).trim();
+          if (!text) return;
+          for (const st of stamps) lines.push({ stamp: stampOf(st[1], st[2]), text, words: words.length ? words : null });
         });
+        for (const line of lines) { line.stamp -= offsetSec; if (line.words) for (const w of line.words) w.stamp -= offsetSec; }
         lines.sort((a, b) => a.stamp - b.stamp);
         lyricState.lines = lines;
         if (!lines.length) {
@@ -1040,10 +1128,11 @@ img,svg,video { max-width:100%; }
           return;
         }
         lyricScroll.replaceChildren(...lines.map((line, index) => {
-          const button = el('button', 'lyric-line', line.text);
+          const button = el('button', 'lyric-line');
+          button.append(el('span', 'lyric-text', line.text));
           button.type = 'button'; button.title = '跳转到 ' + time(line.stamp);
           button.addEventListener('click', () => {
-            if (speakerMode()) speakerControl('seek', Math.round(line.stamp * 1000));
+            if (speakerMode()) { if (state.speakerStatus) { state.speakerStatus.positionMs = Math.round(line.stamp * 1000); state.speakerStatus._receivedAt = performance.now(); resetSpeakerClock(); } speakerControl('seek', Math.round(line.stamp * 1000)); }
             else if (activeMedia === state.current && Number.isFinite(media.duration)) {
               media.currentTime = Math.min(line.stamp, media.duration); state.position = media.currentTime; paintTime();
             } else { seek.value = line.stamp; seek.dispatchEvent(new Event('input')); seek.dispatchEvent(new Event('change')); }
@@ -1064,7 +1153,7 @@ img,svg,video { max-width:100%; }
         }
         if (data.name || data.artist) {
           setNowMeta(data.name || state.nowName, data.artist || state.nowArtist);
-          setNowTitle([state.nowName, state.nowArtist].filter(Boolean).join(' - '));
+          setNowTitle(state.nowName);
           if (speakerMode() && state.nowName) {
             $('now-title').textContent = state.nowName; $('now-title').title = state.nowName;
             if (data.artist) { $('now-sub').textContent = [data.artist, data.album || state.speaker.name].filter(Boolean).join(' · '); $('now-sub').title = $('now-sub').textContent; }
@@ -1078,33 +1167,102 @@ img,svg,video { max-width:100%; }
         paintLyrics();
       });
     }
+    // Single playback clock: local = media.currentTime (authoritative),
+    // speaker = last polled position extrapolated, with drift correction
+    // learned from each poll so request latency does not push lyrics ahead.
+    const speakerClock = { key: '', offset: 0 };
+    function resetSpeakerClock() { speakerClock.key = ''; speakerClock.offset = 0; }
+    function currentPosition() {
+      if (speakerMode()) {
+        const status = state.speakerStatus;
+        if (!status) return 0;
+        let position = (status.positionMs || 0) / 1000 + speakerClock.offset;
+        if (status.status === 1 && status._receivedAt) position += (performance.now() - status._receivedAt) / 1000;
+        const duration = (status.durationMs || 0) / 1000;
+        return Math.max(0, duration > 0 ? Math.min(position, duration) : position);
+      }
+      if (activeMedia === state.current && media.readyState >= 1 && Number.isFinite(media.currentTime)) return media.currentTime;
+      return state.position;
+    }
+    function learnSpeakerClock(detail) {
+      if (!detail || detail.status !== 1 || !Number.isFinite(detail.positionMs)) return;
+      const key = detail.audioId || detail.title || '';
+      const now = performance.now();
+      const rttSec = Math.min(2000, Math.max(0, detail._rttMs || 0)) / 2000;
+      if (speakerClock.key !== key || !state.speakerStatus?._receivedAt) { speakerClock.key = key; speakerClock.offset = rttSec; return; }
+      const predicted = currentPosition();
+      const actual = detail.positionMs / 1000 + rttSec;
+      const error = actual - predicted;
+      if (Math.abs(error) > 2) { speakerClock.offset = 0; return; } // seek / track change
+      speakerClock.offset = Math.max(-1, Math.min(1, speakerClock.offset + error * 0.6));
+    }
+    let lyricUserScrollUntil = 0;
+    lyricScroll.addEventListener('touchstart', () => { lyricUserScrollUntil = Date.now() + 4000; }, { passive: true });
+    lyricScroll.addEventListener('wheel', () => { lyricUserScrollUntil = Date.now() + 4000; }, { passive: true });
     function paintLyrics() {
-      let position = speakerMode() ? (state.speakerStatus?.positionMs || 0) / 1000 : state.position;
-      if (speakerMode() && state.speakerStatus?.status === 1 && state.speakerStatus._receivedAt) position += (performance.now() - state.speakerStatus._receivedAt) / 1000;
-      let active = -1;
-      for (let i = 0; i < lyricState.lines.length; i++) { if (lyricState.lines[i].stamp <= position + 0.15) active = i; else break; }
-      const buttons = lyricScroll.querySelectorAll('.lyric-line');
-      buttons.forEach((button, index) => { button.classList.toggle('active', index === active); if (index === active) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current'); });
-      const hasLyric = active >= 0;
-      const fallbackName = state.nowName || $('now-title').textContent || '♪';
-      const fallbackArtist = state.nowName ? state.nowArtist : ($('now-sub').textContent.split(' · ')[0] || '');
-      const lyricText = hasLyric ? lyricState.lines[active].text : fallbackName;
-      const nextText = hasLyric
-        ? (active + 1 < lyricState.lines.length ? lyricState.lines[active + 1].text : '')
-        : fallbackArtist;
-      if ($('now-lyric').dataset.marqueeText !== lyricText) {
-        setMarqueeText($('now-lyric'), lyricText);
-        $('now-lyric').classList.remove('lyric-swap'); void $('now-lyric').offsetWidth; $('now-lyric').classList.add('lyric-swap');
-      }
-      if ($('now-lyric-next').dataset.marqueeText !== nextText) {
-        setMarqueeText($('now-lyric-next'), nextText);
-        $('now-lyric-next').classList.remove('lyric-swap'); void $('now-lyric-next').offsetWidth; $('now-lyric-next').classList.add('lyric-swap');
-      }
-      if (active !== lyricState.active && active >= 0 && buttons[active]) {
+      const position = currentPosition();
+      const lines = lyricState.lines;
+      let lo = 0, hi = lines.length - 1, active = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (lines[mid].stamp <= position + 0.05) { active = mid; lo = mid + 1; } else hi = mid - 1; }
+      const buttons = lyricScroll.children;
+      if (active !== lyricState.active) {
+        const prev = buttons[lyricState.active];
+        if (prev) { prev.classList.remove('active'); prev.removeAttribute('aria-current'); prev.style.removeProperty('--wp'); }
         lyricState.active = active;
-        lyricScroll.scrollTop = Math.max(0, buttons[active].offsetTop - lyricScroll.clientHeight / 2 + buttons[active].offsetHeight / 2);
+        const button = buttons[active];
+        if (button) {
+          button.classList.add('active'); button.setAttribute('aria-current', 'true');
+          if (Date.now() > lyricUserScrollUntil && state.view === 'now') {
+            const target = Math.max(0, button.offsetTop - lyricScroll.clientHeight / 2 + button.offsetHeight / 2);
+            lyricScroll.scrollTo({ top: target, behavior: Math.abs(target - lyricScroll.scrollTop) > lyricScroll.clientHeight ? 'auto' : 'smooth' });
+          }
+        }
+        const hasLyric = active >= 0;
+        const fallbackName = state.nowName || $('now-title').textContent || '♪';
+        const fallbackArtist = state.nowName ? state.nowArtist : ($('now-sub').textContent.split(' · ')[0] || '');
+        const lyricText = hasLyric ? lines[active].text : fallbackName;
+        const nextText = hasLyric ? (active + 1 < lines.length ? lines[active + 1].text : '') : fallbackArtist;
+        if ($('now-lyric').dataset.marqueeText !== lyricText) {
+          setMarqueeText($('now-lyric'), lyricText);
+          $('now-lyric').classList.remove('lyric-swap'); void $('now-lyric').offsetWidth; $('now-lyric').classList.add('lyric-swap');
+        }
+        if ($('now-lyric-next').dataset.marqueeText !== nextText) {
+          setMarqueeText($('now-lyric-next'), nextText);
+          $('now-lyric-next').classList.remove('lyric-swap'); void $('now-lyric-next').offsetWidth; $('now-lyric-next').classList.add('lyric-swap');
+        }
+      }
+      // Word-by-word progress inside the active line.
+      const line = lines[active], button = buttons[active];
+      if (line && button) {
+        let progress;
+        if (line.words?.length) {
+          const end = active + 1 < lines.length ? lines[active + 1].stamp : line.words[line.words.length - 1].stamp + 2;
+          let done = 0;
+          for (let i = 0; i < line.words.length; i++) {
+            const wEnd = i + 1 < line.words.length ? line.words[i + 1].stamp : end;
+            if (position >= wEnd) done += line.words[i].text.length;
+            else if (position > line.words[i].stamp) done += line.words[i].text.length * (position - line.words[i].stamp) / Math.max(0.05, wEnd - line.words[i].stamp);
+            else break;
+          }
+          progress = done / Math.max(1, line.text.length);
+        } else {
+          const end = active + 1 < lines.length ? lines[active + 1].stamp : line.stamp + 4;
+          progress = (position - line.stamp) / Math.max(0.5, end - line.stamp);
+        }
+        button.style.setProperty('--wp', `${Math.max(0, Math.min(1, progress)) * 100}%`);
       }
     }
+    let lyricClockRaf = 0, lastTimePaint = 0;
+    function lyricClockTick() {
+      lyricClockRaf = 0;
+      const playing = speakerMode() ? state.speakerStatus?.status === 1 : (state.playing && !media.paused);
+      if (!playing || document.visibilityState !== 'visible') return;
+      paintLyrics();
+      const now = performance.now();
+      if (now - lastTimePaint > 200) { lastTimePaint = now; paintTime(); }
+      if (!lyricClockRaf) lyricClockRaf = requestAnimationFrame(lyricClockTick);
+    }
+    function ensureLyricClock() { if (!lyricClockRaf) lyricClockRaf = requestAnimationFrame(lyricClockTick); }
     let restoreSpeaker = false;
     let pendingPushSpeaker = false;
     try {
@@ -1157,14 +1315,12 @@ img,svg,video { max-width:100%; }
     function paintTime() {
       let duration, position, disabled;
       if (speakerMode()) {
-        const status = state.speakerStatus;
-        duration = (status?.durationMs || 0) / 1000;
-        position = (status?.positionMs || 0) / 1000;
-        if (status?.status === 1 && status._receivedAt) position += (performance.now() - status._receivedAt) / 1000;
+        duration = (state.speakerStatus?.durationMs || 0) / 1000;
+        position = currentPosition();
         disabled = !(duration > 0);
       } else {
-        duration = positionOf().seconds;
-        position = state.position;
+        duration = positionOf().seconds || (Number.isFinite(media.duration) ? media.duration : 0);
+        position = currentPosition();
         disabled = !(duration > 0);
       }
       const range = seek, elapsed = $('elapsed'), total = $('total');
@@ -1177,7 +1333,17 @@ img,svg,video { max-width:100%; }
         total.textContent = time(duration);
         paintRange(range);
       }
+      const npSeek = $('np-seek');
+      if (npSeek && document.activeElement !== npSeek) {
+        npSeek.max = duration > 0 ? duration : 1;
+        npSeek.disabled = disabled;
+        npSeek.value = Math.min(position, duration || position);
+        $('np-elapsed').textContent = time(position);
+        $('np-total').textContent = time(duration);
+        paintRange(npSeek);
+      }
       paintLyrics();
+      ensureLyricClock();
     }
     function paintPet() {
       const pet = $('pet'), tag = $('pet-tag');
@@ -1185,6 +1351,8 @@ img,svg,video { max-width:100%; }
       const running = speaker ? (!state.queueFinished && !state.queueStopped && state.speakerStatus?.status === 1) : (state.playing || state.pending);
       const hasSong = speaker ? (!state.queueFinished && !state.queueStopped && Boolean(state.speakerStatus?.title || state.speakerStatus?.name)) : Boolean(state.current);
       pet.dataset.state = running ? 'playing' : hasSong ? 'paused' : 'idle';
+      const npOut = $('np-output-text'); if (npOut) { npOut.textContent = speaker ? (state.speaker?.name || '小爱') : '本机'; $('np-output').querySelector('use').setAttribute('href', speaker ? '#i-speaker' : '#i-screen'); }
+      const npPlay = $('np-play'); if (npPlay) setIcon(npPlay, running ? 'i-pause' : 'i-play');
       tag.textContent = speaker
         ? (running ? '小爱播放中' : hasSong ? '小爱已暂停' : '小爱待命')
         : (running ? '本机播放中' : hasSong ? '本机已暂停' : '本机待命');
@@ -1229,7 +1397,7 @@ img,svg,video { max-width:100%; }
           npArt.replaceChildren(icon('i-speaker'));
           npArt.dataset.id = 'speaker';
         }
-        setNowTitle(songName ? [songName, songArtist].filter(Boolean).join(' - ') : (status?.status === 1 ? '歌曲信息暂不可用' : '还没有播放内容'));
+        setNowTitle(songName || (status?.status === 1 ? '歌曲信息暂不可用' : '还没有播放内容'));
         paintSpeakerArtwork(status);
         loadLyrics(`speaker-${status?.audioId || status?.title || state.speaker.id}`, status?.lyricId || '', status?.title || '', status?.audioId || '');
         paintTime();
@@ -1254,7 +1422,7 @@ img,svg,video { max-width:100%; }
         npArt.replaceChildren(...cover(track).childNodes);
         npArt.dataset.id = track.id;
       }
-      setNowTitle([state.nowName, state.nowArtist].filter(Boolean).join(' - '));
+      setNowTitle(state.nowName);
       loadLyrics(track.online ? `local-${track.id}` : '', track.lyricId || '');
       paintTime();
       paintPet();
@@ -1306,7 +1474,11 @@ img,svg,video { max-width:100%; }
     }
     function textBlock(track, prefix) {
       const content = el('span', 'track-text');
-      content.append(el('strong', prefix === 'queue' ? 'queue-name' : 'song-title', track.name), el('span', `${prefix}-artist`, track.artist));
+      const name = el('strong', (prefix === 'queue' ? 'queue-name' : 'song-title') + ' song-marquee marquee-auto');
+      setMarqueeText(name, track.name || ''); marqueeObserver?.observe(name);
+      const artist = el('span', `${prefix}-artist song-marquee marquee-auto`);
+      setMarqueeText(artist, track.artist || ''); marqueeObserver?.observe(artist);
+      content.append(name, artist);
       return content;
     }
     function renderList() {
@@ -1347,7 +1519,7 @@ img,svg,video { max-width:100%; }
         play.addEventListener('click', playRow);
         row.title = `播放 ${track.name}`;
         row.addEventListener('click', (event) => {
-          if (event.target.closest('button')) return;
+          if (event.target.closest('button') || !isTap(event)) return;
           playRow();
         });
         title.append(play);
@@ -1572,6 +1744,8 @@ img,svg,video { max-width:100%; }
       $('online-panel').hidden = !onlineView;
       $('charts-panel').hidden = name !== 'charts';
       $('now-panel').hidden = !nowView;
+      if (nowView) { lyricState.active = -2; requestAnimationFrame(() => { paintLyrics(); ensureLyricClock(); }); }
+      requestAnimationFrame(() => marqueeEls.forEach(marqueeMeasure));
       $('lib-head-actions').hidden = true;
       $('library-toolbar').hidden = false;
       const listSection = $('player-workspace').querySelector('[aria-labelledby="list-title"]');
@@ -1671,16 +1845,16 @@ img,svg,video { max-width:100%; }
     function move(direction, ended = false) {
       if (!state.queue.length && !speakerMode()) { toast('队列为空'); return; }
       const index = state.queue.indexOf(state.current);
-      if (ended && state.loopType === 0 && index >= 0) { select(state.current); return; }
-      if (direction > 0 && state.loopType === 3 && state.queue.length > 1) {
-        const pending = state.queue.slice(index + 1);
+      if (state.loopType === 0 && index >= 0) { select(state.current); return; }
+      if (state.loopType === 3 && state.queue.length > 1) {
+        const pending = direction > 0 ? state.queue.slice(index + 1) : [];
         const pool = pending.length ? pending : state.queue.filter((id) => id !== state.current);
         select(pool[Math.floor(Math.random() * pool.length)]);
         return;
       }
       const next = index + direction;
       if (next >= 0 && next < state.queue.length) select(state.queue[next]);
-      else if (state.loopType === 1 && state.queue.length > 1) select(state.queue[(next + state.queue.length) % state.queue.length]);
+      else if (state.loopType === 1 && state.queue.length >= 1) select(state.queue[(next + state.queue.length) % state.queue.length]);
       else if (ended) { halt(false); paintPlayer(); }
       else toast(direction > 0 ? '已到队列末尾' : '已是队列第一首');
     }
@@ -1756,6 +1930,7 @@ img,svg,video { max-width:100%; }
     window.addEventListener('mihome-playback', (event) => {
       if (event.detail && event.detail.selectedDevice !== state.speaker?.id) return;
       if (event.detail && !applySpeakerQueue(event.detail)) return;
+      learnSpeakerClock(event.detail);
       state.speakerStatus = cacheSpeakerStatus(event.detail);
       if (state.speakerStatus) state.speakerStatus._receivedAt = performance.now();
       if (speakerMode()) { paintPlayer(); paintVolume(); }
@@ -1926,6 +2101,19 @@ img,svg,video { max-width:100%; }
     player.addEventListener('keydown', (event) => { if (event.target === player && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); toggleNow(); } });
     player.tabIndex = 0;
     $('now-open').addEventListener('click', toggleNow);
+    $('np-close').addEventListener('click', toggleNow);
+    $('np-play').addEventListener('click', () => $('play').click());
+    $('np-previous').addEventListener('click', () => $('previous').click());
+    $('np-next').addEventListener('click', () => $('next').click());
+    $('np-output').addEventListener('click', () => {
+      const target = targets.find((b) => b.dataset.output !== state.output);
+      if (target) target.click();
+    });
+    $('np-seek').addEventListener('input', () => {
+      seek.value = $('np-seek').value;
+      seek.dispatchEvent(new Event('input'));
+    });
+    $('np-seek').addEventListener('change', () => seek.dispatchEvent(new Event('change')));
     $('now-open').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
@@ -1949,11 +2137,14 @@ img,svg,video { max-width:100%; }
     });
     $('previous').addEventListener('click', () => speakerMode() ? speakerControl('prev') : move(-1));
     $('next').addEventListener('click', () => speakerMode() ? speakerControl('next') : move(1));
-    $('mode').addEventListener('click', () => {
+    const cycleLoopMode = () => {
       const cycle = [2, 1, 0, 3]; // 顺序 -> 列表循环 -> 单曲循环 -> 随机
       setLoopMode(cycle[(cycle.indexOf(state.loopType) + 1) % cycle.length]);
       toast(loopLabels[state.loopType]);
-    });
+    };
+    $('mode').addEventListener('click', cycleLoopMode);
+    $('mode-bottom').addEventListener('click', cycleLoopMode);
+    $('np-mode').addEventListener('click', cycleLoopMode);
     $('mute').addEventListener('click', () => {
       if (speakerMode()) {
         const current = state.speakerStatus?.volume ?? state.speakerVolume;
@@ -1975,6 +2166,7 @@ img,svg,video { max-width:100%; }
         if (state.speakerStatus) {
           state.speakerStatus.positionMs = Number(seek.value) * 1000;
           state.speakerStatus._receivedAt = performance.now();
+          resetSpeakerClock();
         }
         paintTime();
         return;
@@ -2002,13 +2194,16 @@ img,svg,video { max-width:100%; }
       if (document.visibilityState === 'visible' && state.speakerQueue.some((entry) => entry.status === 'pending' || entry.status === 'resolving') && (++queuePollTick % 2 === 0)) {
         window.MiHome?.refreshPlayback();
       }
-    }, 1000);
+    }, 500);
     media.addEventListener('timeupdate', () => {
       if (state.output === 'local' && activeMedia === state.current && state.playing) {
         state.position = media.currentTime;
-        paintTime();
+        ensureLyricClock();
       }
     });
+    media.addEventListener('play', ensureLyricClock);
+    media.addEventListener('seeked', () => { state.position = media.currentTime; paintTime(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { paintTime(); ensureLyricClock(); } });
     media.addEventListener('ended', () => {
       if (state.output === 'local' && activeMedia === state.current && state.playing) {
         state.position = media.currentTime;

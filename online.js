@@ -41,7 +41,7 @@
   // Navigation SSOT: view comes from index.html state.view (hash +
   // body[data-view] are its mirrors); everything online-search lives
   // here and tabs/platforms/placeholder are derived by paintNav().
-  const nav = { type: 'song', source: 'kw', query: '', page: 1, hasMore: false, detail: null, returnTo: null };
+  const nav = { type: 'song', source: 'kw', query: '', page: 1, hasMore: false, total: 0, allPage: 0, detail: null, returnTo: null };
   function paintNav() {
     for (const b of typeButtons) b.setAttribute('aria-pressed', String(b.dataset.type === nav.type));
     for (const b of platforms) b.setAttribute('aria-pressed', String(b.dataset.source === nav.source));
@@ -108,6 +108,7 @@
   }
 
   function renderSongs(list) {
+    window.tinggeliziMarquee?.cleanup(songs);
     songs.className = 'lx-songs';
     currentSongs = list;
     playAll.hidden = list.length === 0;
@@ -117,17 +118,21 @@
       const item = element('li', 'lx-song');
       const order = element('span', 'lx-index', String((nav.page - 1) * 20 + index + 1).padStart(2, '0'));
       const text = element('div', 'lx-song-text');
-      const title = element('strong', '', song.name);
+      const title = element('strong', 'song-marquee marquee-auto');
+      if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(title, song.name);
+      else title.textContent = song.name;
       if (song.quality) title.append(element('span', 'lx-badge', song.quality));
       const detail = element('small');
       if (song.singer) {
-        const singerLink = element('button', 'lx-singer-link', song.singer);
+        const singerLink = element('button', 'lx-singer-link song-marquee marquee-auto');
+        if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(singerLink, song.singer); else singerLink.textContent = song.singer;
         singerLink.type = 'button';
         singerLink.title = `查看歌手：${song.singer}`;
         singerLink.addEventListener('click', () => openSingerSearch(song.singer));
         detail.append(singerLink);
         if (song.album) {
-          const albumLink = element('button', 'lx-singer-link', song.album);
+          const albumLink = element('button', 'lx-singer-link song-marquee marquee-auto');
+          if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(albumLink, song.album); else albumLink.textContent = song.album;
           albumLink.type = 'button';
           albumLink.title = `查看专辑：${song.album}`;
           albumLink.addEventListener('click', () => openAlbumSearch(song.album));
@@ -155,7 +160,7 @@
       actions.append(next, preview, push);
       item.title = `播放：${song.name}`;
       item.addEventListener('click', (event) => {
-        if (event.target.closest('button')) return;
+        if (event.target.closest('button') || (window.tinggeliziIsTap && !window.tinggeliziIsTap(event))) return;
         playOnCurrentOutput(song, preview, push);
       });
 
@@ -171,7 +176,7 @@
     pagination.hidden = !nav.query;
     previousPage.disabled = nav.page <= 1;
     nextPage.disabled = !nav.hasMore;
-    pageLabel.textContent = `第 ${nav.page} 页`;
+    pageLabel.textContent = nav.allPage > 0 ? `第 ${nav.page} / ${nav.allPage} 页` : `第 ${nav.page} 页`;
   }
 
   function openEntitySearch(type, name, source) {
@@ -242,7 +247,9 @@
       const list = Array.isArray(data.songs) ? data.songs : [];
       nav.query = term;
       nav.page = Math.max(1, Number(data.page) || page);
-      nav.hasMore = Boolean(data.hasMore);
+      nav.total = Number(data.total) || 0;
+      nav.allPage = Number(data.allPage) || (nav.total > 0 ? Math.ceil(nav.total / 20) : 0);
+      nav.hasMore = nav.allPage > 0 ? nav.page < nav.allPage : Boolean(data.hasMore) || list.length >= 20;
       renderSongs(list);
       renderSingerEntry(singerData?.items, term);
       try { localStorage.setItem(searchStorageKey, JSON.stringify({ term, source: nav.source, page: nav.page })); } catch { /* search still works without storage */ }
@@ -624,8 +631,10 @@ async function queueNextOnSpeaker(song, button) {
       nav.detail = null; detailBox.hidden = true;
       nav.query = term;
       nav.page = Math.max(1, Number(data.page) || page);
-      nav.hasMore = Boolean(data.hasMore);
+      nav.total = Number(data.total) || 0;
+      nav.allPage = nav.total > 0 ? Math.ceil(nav.total / 20) : 0;
       const items = Array.isArray(data.items) ? data.items : [];
+      nav.hasMore = nav.allPage > 0 ? nav.page < nav.allPage : Boolean(data.hasMore) || items.length >= 20;
       renderEntities(items, nav.type);
       paintPagination();
       if (opts.scrollTop) scrollOnlineTop();
@@ -903,7 +912,10 @@ async function queueNextOnSpeaker(song, button) {
       const songCell = element('td');
       const wrap = element('div', 'chart-song-cell');
       const text = element('div', 'chart-song-text');
-      text.append(element('strong', '', song.name));
+      const chartTitle = element('strong', 'song-marquee marquee-auto');
+      if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(chartTitle, song.name);
+      else chartTitle.textContent = song.name;
+      text.append(chartTitle);
       const badges = element('span', 'chart-badges');
       badges.append(element('span', 'chart-badge chart-badge-src', chartSrcBadge[chartSource] || labels[chartSource] || ''));
       if (song.quality) badges.append(element('span', 'chart-badge chart-badge-q', song.quality));
@@ -956,7 +968,7 @@ async function queueNextOnSpeaker(song, button) {
       opsCell.append(ops);
       tr.title = `播放：${song.name}`;
       tr.addEventListener('click', (event) => {
-        if (event.target.closest('button')) return;
+        if (event.target.closest('button') || (window.tinggeliziIsTap && !window.tinggeliziIsTap(event))) return;
         playOnCurrentOutput(song, chartPreview, chartPush);
       });
       tr.append(rankCell, songCell, singerCell, albumCell, timeCell, opsCell);

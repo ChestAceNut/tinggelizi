@@ -296,13 +296,20 @@ func (a *app) searchSongs(w http.ResponseWriter, r *http.Request) {
 	if page > 10000 {
 		page = 10000
 	}
-	list, err := a.lxClient().searchPage(r.Context(), query, source, limit, page)
+	list, total, hasMore, err := a.lxClient().searchTypeMeta(r.Context(), query, source, "song", limit, page)
 	if err != nil {
 		lxFailure(w, err)
 		return
 	}
 	songs := a.storeSongs(source, list, 0)
-	writeJSON(w, http.StatusOK, map[string]any{"songs": songs, "source": source, "page": page, "limit": limit, "hasMore": len(songs) == limit})
+	allPage := 0
+	if total > 0 && limit > 0 {
+		allPage = (total + limit - 1) / limit
+	}
+	if allPage > 0 {
+		hasMore = page < allPage
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"songs": songs, "source": source, "page": page, "limit": limit, "hasMore": hasMore, "total": total, "allPage": allPage})
 }
 
 func parsePositiveInt(raw string) (int, error) {

@@ -484,7 +484,9 @@
     const epoch = selectionEpoch;
     polling = true;
     try {
+      const sentAt = performance.now();
       const status = await request('playback');
+      if (status && typeof status === 'object') status._rttMs = performance.now() - sentAt;
       if (epoch !== selectionEpoch || account.selected !== selected) return;
       if (status.selectedDevice && status.selectedDevice !== selected) { readState(); return; }
       setPlayback(status);
