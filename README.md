@@ -45,3 +45,7 @@ docker compose up -d
 ## License
 
 暂无。
+
+## 致谢
+
+音源对接 [XCQ0607/lxserver](https://github.com/XCQ0607/lxserver)，感谢该项目。
