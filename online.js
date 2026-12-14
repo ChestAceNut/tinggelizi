@@ -107,6 +107,9 @@
     else previewSong(song, preview);
   }
 
+  const mobileSongs = window.matchMedia('(max-width:680px)');
+  mobileSongs.addEventListener?.('change', () => { if (currentSongs.length) renderSongs(currentSongs); });
+
   function renderSongs(list) {
     window.tinggeliziMarquee?.cleanup(songs);
     songs.className = 'lx-songs';
@@ -118,12 +121,17 @@
       const item = element('li', 'lx-song');
       const order = element('span', 'lx-index', String((nav.page - 1) * 20 + index + 1).padStart(2, '0'));
       const text = element('div', 'lx-song-text');
-      const title = element('strong', 'song-marquee marquee-auto');
+      const titleLine = element('div', 'lx-title-line');
+      const title = element('strong', 'lx-song-title song-marquee marquee-auto');
+      title.title = `播放：${song.name}`;
       if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(title, song.name);
       else title.textContent = song.name;
-      if (song.quality) title.append(element('span', 'lx-badge', song.quality));
-      const detail = element('small');
-      if (song.singer) {
+      titleLine.append(title);
+      if (song.quality) titleLine.append(element('span', 'lx-badge', song.quality));
+      const detail = element('small', 'lx-song-detail');
+      if (mobileSongs.matches) {
+        detail.textContent = [song.singer, song.album].filter(Boolean).join(' · ') || '未知歌手';
+      } else if (song.singer) {
         const singerLink = element('button', 'lx-singer-link song-marquee marquee-auto');
         if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(singerLink, song.singer); else singerLink.textContent = song.singer;
         singerLink.type = 'button';
@@ -139,7 +147,7 @@
           detail.append(document.createTextNode(' · '), albumLink);
         }
       } else detail.textContent = song.album || '未知歌手';
-      text.append(title, detail);
+      text.append(titleLine, detail);
       const duration = element('span', 'lx-dur', song.interval || '—');
 
       const actions = element('div', 'lx-song-actions');
@@ -158,9 +166,10 @@
       next.setAttribute('aria-label', `下一首播放：${song.name}`);
       next.addEventListener('click', () => document.body.dataset.output === 'speaker' ? queueNextOnSpeaker(song, next) : queueSongs([song], next, true));
       actions.append(next, preview, push);
-      item.title = `播放：${song.name}`;
       item.addEventListener('click', (event) => {
         if (event.target.closest('button') || (window.tinggeliziIsTap && !window.tinggeliziIsTap(event))) return;
+        // Mobile: only title/cover play; singer/album/blank row areas are inert.
+        if (mobileSongs.matches && !event.target.closest('.lx-song-title,.lx-cover')) return;
         playOnCurrentOutput(song, preview, push);
       });
 
@@ -611,8 +620,10 @@ async function queueNextOnSpeaker(song, button) {
       const button = element('button', 'lx-entity');
       button.type = 'button';
       button.setAttribute('aria-label', `打开${kind === 'singer' ? '歌手' : kind === 'album' ? '专辑' : '榜单'}：${item.name}`);
+      const entityTitle = element('strong', 'song-marquee marquee-auto');
+      if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(entityTitle, item.name); else entityTitle.textContent = item.name;
       button.append(coverBox(item, kind === 'singer'),
-        element('strong', '', item.name),
+        entityTitle,
         element('small', '', [item.singer, item.detail].filter(Boolean).join(' · ') || labels[nav.source] || ''));
       button.addEventListener('click', () => openEntity(item, navSnapshot()));
       cell.append(button);

@@ -227,7 +227,11 @@ body[data-view="now"] .player { bottom:0; }
 .queue-pop-foot { display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid var(--soft); font-size:12px; color:var(--muted); }
 .queue-pop-foot button { color:var(--accent); font-size:12px; }
 .pet { position:fixed; z-index:90; right:22px; bottom:calc(var(--dock-height) + 18px); width:80px; text-align:center; cursor:grab; user-select:none; -webkit-user-select:none; touch-action:none; }
-.pet.dragging { cursor:grabbing; }
+.pet.dragging { cursor:grabbing; will-change:transform; }
+.pet.dragging .pet-svg { filter:none; }
+.pet.dragging .pet-bubble { box-shadow:none; }
+.pet.dragging .pet-particles { display:none; }
+.pet.dragging .pet-body { animation:none; }
 .pet-body { position:relative; width:78px; height:70px; margin:0 auto; animation:pet-bob 2.2s ease-in-out infinite; transition:transform .15s; }
 .pet-svg { width:100%; height:100%; display:block; overflow:visible; filter:drop-shadow(0 6px 10px #6b3a1a26); }
 .pet-svg .ln { fill:none; stroke:#6b3a1a; stroke-width:3.4; stroke-linecap:round; stroke-linejoin:round; }
@@ -387,7 +391,7 @@ img,svg,video { max-width:100%; }
 }
 /* 手机：顶栏导航 + 单列 */
 @media(max-width:680px) {
-  :root { --dock-height:158px; }
+  :root { --dock-height:138px; }
   .app { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
   .sidenav { position:sticky; top:0; z-index:65; flex-direction:row; align-items:center; gap:10px; height:auto; min-height:0; padding:calc(8px + env(safe-area-inset-top)) 12px 8px; border-right:0; border-bottom:1px solid var(--line); }
   .brand { flex:none; padding:0; gap:8px; }
@@ -413,9 +417,9 @@ img,svg,video { max-width:100%; }
   td { height:62px; }
   .albums { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
   /* 底栏：歌词行 + 队列按钮 / 控制 + 进度 */
-  .player { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"now output" "playback playback"; row-gap:4px; column-gap:10px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); }
-  .now { grid-area:now; gap:10px; min-height:48px; }
-  .now-cover { width:44px; height:44px; }
+  .player { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"now output" "playback playback"; row-gap:2px; column-gap:10px; padding:7px 12px calc(7px + env(safe-area-inset-bottom)); }
+  .now { grid-area:now; gap:10px; min-height:40px; }
+  .now-cover { width:38px; height:38px; }
   .now-lyric { font-size:15px; }
   .now-lyric-next { font-size:12px; }
   .playback { grid-area:playback; width:100%; gap:2px; }
@@ -423,14 +427,15 @@ img,svg,video { max-width:100%; }
   .mode-button { padding:0 6px; font-size:12px; }
   .output { grid-area:output; }
   .volume { display:none; }
-  .queue-open { min-height:44px; padding:0 11px; }
+  .queue-open { min-height:40px; padding:0 11px; }
   /* 播放列表：全宽底部浮层 */
   .queue-pop { left:8px; right:8px; width:auto; max-height:min(72dvh,560px); border-radius:14px; }
   .queue-pop-items .queue-track { min-height:56px; }
   .queue-remove { width:42px; height:42px; }
   /* 宠物与菜单不超出视口 */
-  .pet { width:72px; right:12px; }
-  .pet-body { width:68px; height:62px; }
+  .pet { width:52px; right:6px; bottom:calc(var(--dock-height) + 3px + env(safe-area-inset-bottom)); }
+  .pet-body { width:46px; height:42px; }
+  .pet-tag { font-size:10px; padding:1px 7px; }
   .pet-menu { width:min(196px,calc(100vw - 16px)); }
   .pet-menu button { min-height:48px; }
   /* 正在播放：单列 */
@@ -1014,7 +1019,9 @@ img,svg,video { max-width:100%; }
       first.style.maxWidth = '';
       content.style.width = '';
       content.style.maxWidth = '';
-      if (marqueeReduced.matches || textWidth <= container.clientWidth + 1) return;
+      const style = getComputedStyle(container);
+      const available = container.clientWidth - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0);
+      if (marqueeReduced.matches || textWidth <= available + 1) return;
       const auto = container.classList.contains('marquee-auto');
       const gap = container === npTitle ? 64 : auto ? 32 : 48;
       content.style.setProperty('--marquee-gap', `${gap}px`);
@@ -1025,13 +1032,14 @@ img,svg,video { max-width:100%; }
       content.style.setProperty('--marquee-duration', `${duration}s`);
       if (auto) {
         // 排行榜多行错相位（负延迟），避免整页同步滚动；相位只由行/列位置派生，无新状态。
-        const row = container.closest('tr'), cell = container.closest('td');
-        const slot = (row ? row.rowIndex : 0) * 2 + (cell && cell.cellIndex > 2 ? 1 : 0);
+        const row = container.closest('tr'), cell = container.closest('td'), li = container.closest('li');
+        const slot = row ? row.rowIndex * 2 + (cell && cell.cellIndex > 2 ? 1 : 0) : li ? [...li.parentElement.children].indexOf(li) : 0;
         content.style.setProperty('--marquee-delay', `${(-((slot * 0.6180339887) % 1) * duration).toFixed(3)}s`);
       } else content.style.removeProperty('--marquee-delay');
       const copy = el('span', 'marquee-text', container.dataset.marqueeText || '');
       copy.setAttribute('aria-hidden', 'true');
       content.append(copy);
+      void content.offsetWidth; // restart keyframes after (re)measure on real mobile browsers
       content.classList.add('is-overflowing');
     }
     function setMarqueeText(container, text) {
@@ -2244,7 +2252,8 @@ img,svg,video { max-width:100%; }
       };
       try {
         const saved = JSON.parse(localStorage.getItem(posKey) || 'null');
-        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)
+            && !(innerWidth <= 680 && saved.y > innerHeight - 330)) {
           pet.style.left = saved.x + 'px'; pet.style.top = saved.y + 'px';
           pet.style.right = 'auto'; pet.style.bottom = 'auto';
           clamp();
@@ -2303,7 +2312,7 @@ img,svg,video { max-width:100%; }
         petBubble.style.animation = '';
       };
       const spawnParticle = (burst = false) => {
-        if (reducedMotion.matches || !dragFx || petParticles.childElementCount > 28) return;
+        if (reducedMotion.matches || !dragFx || pet.classList.contains('dragging') || petParticles.childElementCount > 28) return;
         const node = document.createElement('span');
         node.className = 'pet-particle';
         node.textContent = dragFx.glyphs[Math.floor(Math.random() * dragFx.glyphs.length)];
@@ -2380,30 +2389,15 @@ img,svg,video { max-width:100%; }
         bubbleTimer = setTimeout(() => { petBubble.hidden = true; }, reducedMotion.matches ? 1200 : 1500);
         dragFx = null;
       };
-      pet.addEventListener('pointerdown', (event) => {
-        drag = { x: event.clientX, y: event.clientY, left: pet.offsetLeft, top: pet.offsetTop,
-          lastX: event.clientX, lastY: event.clientY, lastT: performance.now(), vx: 0, vy: 0 };
-        moved = false;
-        clearTimeout(settleTimer); clearTimeout(bubbleTimer); clearTimeout(expressionTimer);
-        pet.classList.remove('settling');
-        petBubble.hidden = true;
-        delete pet.dataset.expression;
-        pet.setPointerCapture(event.pointerId);
-      });
-      pet.addEventListener('pointermove', (event) => {
-        if (!drag) return;
-        const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 5) moved = true;
-        if (!moved) return;
-        if (!dragFx) startDragFx();
-        const now = performance.now(), dt = Math.max(1, now - drag.lastT);
-        drag.vx = drag.vx * .62 + ((event.clientX - drag.lastX) / dt) * .38;
-        drag.vy = drag.vy * .62 + ((event.clientY - drag.lastY) / dt) * .38;
-        drag.lastX = event.clientX; drag.lastY = event.clientY; drag.lastT = now;
-        pet.classList.add('dragging');
-        pet.style.left = Math.max(4, Math.min(innerWidth - pet.offsetWidth - 4, drag.left + dx)) + 'px';
-        pet.style.top = Math.max(4, Math.min(innerHeight - pet.offsetHeight - 4, drag.top + dy)) + 'px';
-        pet.style.right = 'auto'; pet.style.bottom = 'auto';
+      let dragRaf = 0, dragLatest = null;
+      const applyDragFrame = () => {
+        dragRaf = 0;
+        if (!drag || !dragLatest) return;
+        const { dx, dy } = dragLatest;
+        const x = Math.max(4, Math.min(drag.maxX, drag.left + dx)) - drag.left;
+        const y = Math.max(4, Math.min(drag.maxY, drag.top + dy)) - drag.top;
+        drag.curX = drag.left + x; drag.curY = drag.top + y;
+        pet.style.transform = `translate3d(${x}px,${y}px,0)`;
         if (!reducedMotion.matches && dragFx) {
           const speed = Math.hypot(drag.vx, drag.vy);
           const tilt = Math.max(-24, Math.min(24, drag.vx * 16 * dragFx.tiltScale));
@@ -2411,30 +2405,59 @@ img,svg,video { max-width:100%; }
           pet.style.setProperty('--pet-tilt', `${tilt.toFixed(1)}deg`);
           pet.style.setProperty('--pet-sx', String(1.1 + stretch));
           pet.style.setProperty('--pet-sy', String(1.1 - stretch * .55));
-          if (speed > .14 && now - lastParticleAt > 75) {
-            lastParticleAt = now;
-            spawnParticle(false);
-          }
         }
-        closeMenu();
-      });
+      };
+      pet.addEventListener('pointerdown', (event) => {
+        const rect = pet.getBoundingClientRect();
+        drag = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top,
+          maxX: innerWidth - rect.width - 4, maxY: innerHeight - rect.height - 4,
+          curX: rect.left, curY: rect.top,
+          lastX: event.clientX, lastY: event.clientY, lastT: performance.now(), vx: 0, vy: 0 };
+        moved = false; dragLatest = null;
+        clearTimeout(settleTimer); clearTimeout(bubbleTimer); clearTimeout(expressionTimer);
+        pet.classList.remove('settling');
+        petBubble.hidden = true;
+        delete pet.dataset.expression;
+        try { pet.setPointerCapture(event.pointerId); } catch { /* 合成事件无活动指针 */ }
+      }, { passive: true });
+      pet.addEventListener('pointermove', (event) => {
+        if (!drag) return;
+        const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+        if (!moved && Math.abs(dx) + Math.abs(dy) <= 5) return;
+        if (!moved) {
+          moved = true;
+          pet.classList.add('dragging');
+          closeMenu();
+          if (!dragFx) startDragFx();
+        }
+        const now = performance.now(), dt = Math.max(1, now - drag.lastT);
+        drag.vx = drag.vx * .62 + ((event.clientX - drag.lastX) / dt) * .38;
+        drag.vy = drag.vy * .62 + ((event.clientY - drag.lastY) / dt) * .38;
+        drag.lastX = event.clientX; drag.lastY = event.clientY; drag.lastT = now;
+        dragLatest = { dx, dy };
+        if (!dragRaf) dragRaf = requestAnimationFrame(applyDragFrame);
+      }, { passive: true });
       const finishDrag = (cancelled) => {
         if (!drag) return;
+        if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; applyDragFrame(); }
         pet.classList.remove('dragging');
         if (moved) {
-          try { localStorage.setItem(posKey, JSON.stringify({ x: pet.offsetLeft, y: pet.offsetTop })); } catch { /* 忽略 */ }
+          pet.style.left = drag.curX + 'px'; pet.style.top = drag.curY + 'px';
+          pet.style.right = 'auto'; pet.style.bottom = 'auto';
+          pet.style.transform = '';
+          try { localStorage.setItem(posKey, JSON.stringify({ x: drag.curX, y: drag.curY })); } catch { /* 忽略 */ }
           endDragFx(true);
         } else {
+          pet.style.transform = '';
           endDragFx(false);
           if (!cancelled) { if (menu.hidden) openMenu(); else closeMenu(); }
         }
-        drag = null;
+        drag = null; dragLatest = null;
       };
-      pet.addEventListener('pointerup', () => finishDrag(false));
-      pet.addEventListener('pointercancel', () => finishDrag(true));
+      pet.addEventListener('pointerup', () => finishDrag(false), { passive: true });
+      pet.addEventListener('pointercancel', () => finishDrag(true), { passive: true });
       pet.addEventListener('dblclick', () => {
-        pet.style.left = pet.style.top = '';
-        pet.style.right = '22px'; pet.style.bottom = 'calc(var(--dock-height) + 18px)';
+        pet.style.left = pet.style.top = pet.style.right = pet.style.bottom = pet.style.transform = '';
         try { localStorage.removeItem(posKey); } catch { /* 忽略 */ }
         closeMenu();
       });
