@@ -59,6 +59,10 @@ docker compose up -d
 
 [MIT](LICENSE)
 
+## 免责声明
+
+本项目仅供个人学习交流。音乐内容版权归原平台及权利方所有，请支持正版。使用本项目产生的风险由使用者自行承担。
+
 ## 致谢
 
 音源对接 [XCQ0607/lxserver](https://github.com/XCQ0607/lxserver)，感谢该项目。
