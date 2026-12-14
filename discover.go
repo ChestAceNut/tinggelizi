@@ -23,13 +23,15 @@ const (
 )
 
 type lxEntity struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"` // singer | album | chart
-	Name   string `json:"name"`
-	Singer string `json:"singer,omitempty"`
-	Detail string `json:"detail,omitempty"`
-	Source string `json:"source"`
-	Cover  string `json:"cover,omitempty"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"` // singer | album | playlist | chart
+	Name      string `json:"name"`
+	Singer    string `json:"singer,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	Source    string `json:"source"`
+	Cover     string `json:"cover,omitempty"`
+	PlayCount string `json:"playCount,omitempty"`
+	Count     int    `json:"count,omitempty"`
 }
 
 type entityEntry struct {
@@ -103,6 +105,12 @@ func decodeEntity(kind, source string, raw json.RawMessage) (entityEntry, bool) 
 	if singer == "" {
 		singer = text(fields["singer"])
 	}
+	if singer == "" {
+		singer = text(fields["author"])
+	}
+	if singer == "" {
+		singer = text(fields["creator"])
+	}
 	var details []string
 	num := func(field string) int {
 		value, _ := strconv.Atoi(text(fields[field]))
@@ -123,6 +131,18 @@ func decodeEntity(kind, source string, raw json.RawMessage) (entityEntry, bool) 
 		if n := num("albumSize"); n > 0 {
 			details = append(details, fmt.Sprintf("%d 张专辑", n))
 		}
+	case "playlist":
+		if n := num("total"); n > 0 {
+			details = append(details, fmt.Sprintf("%d 首", n))
+		} else if n := num("trackCount"); n > 0 {
+			details = append(details, fmt.Sprintf("%d 首", n))
+		}
+		if desc := strings.TrimSpace(text(fields["desc"])); desc != "" {
+			if len([]rune(desc)) > 120 {
+				desc = string([]rune(desc)[:120]) + "…"
+			}
+			details = append(details, desc)
+		}
 	case "album":
 		if n := num("size"); n > 0 {
 			details = append(details, fmt.Sprintf("%d 首", n))
@@ -142,6 +162,16 @@ func decodeEntity(kind, source string, raw json.RawMessage) (entityEntry, bool) 
 	entity := lxEntity{
 		ID: opaqueID(kind, source, rawID), Kind: kind, Name: name,
 		Singer: singer, Detail: strings.Join(details, " · "), Source: source,
+	}
+	if kind == "playlist" {
+		entity.PlayCount = text(fields["play_count"])
+		if entity.PlayCount == "" {
+			entity.PlayCount = text(fields["playCount"])
+		}
+		entity.Count = num("total")
+		if entity.Count == 0 {
+			entity.Count = num("trackCount")
+		}
 	}
 	if pic != "" {
 		entity.Cover = "/api/mihome/cover?entity=" + url.QueryEscape(entity.ID)
@@ -189,8 +219,8 @@ func discoverPage(r *http.Request) int {
 // GET /api/mihome/discover?type=singer|album&q=&source=&page=
 func (a *app) discoverSearch(w http.ResponseWriter, r *http.Request) {
 	kind := r.URL.Query().Get("type")
-	if kind != "singer" && kind != "album" {
-		rejected(w, http.StatusBadRequest, "搜索类型只能是歌手或专辑。")
+	if kind != "singer" && kind != "album" && kind != "playlist" {
+		rejected(w, http.StatusBadRequest, "搜索类型只能是歌手、专辑或歌单。")
 		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -200,7 +230,20 @@ func (a *app) discoverSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	source := discoverSource(r)
 	page := discoverPage(r)
-	list, total, hasMore, err := a.lxClient().searchTypeMeta(r.Context(), query, source, kind, 20, page)
+	var list []json.RawMessage
+	var total int
+	var hasMore bool
+	var err error
+	if kind == "playlist" {
+		var meta map[string]json.RawMessage
+		list, meta, err = a.lxClient().songListSearch(r.Context(), source, query, page)
+		if err == nil {
+			total, _ = strconv.Atoi(text(meta["total"]))
+			hasMore = len(list) >= 20 && (total == 0 || page*20 < total)
+		}
+	} else {
+		list, total, hasMore, err = a.lxClient().searchTypeMeta(r.Context(), query, source, kind, 20, page)
+	}
 	if err != nil {
 		lxFailure(w, err)
 		return
@@ -300,5 +343,160 @@ func (a *app) chartSongs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"chart": entry.entity, "songs": songs, "page": page, "total": total,
 		"hasMore": len(list) >= 100 || (total > 0 && page*len(list) < total && len(list) > 0),
+	})
+}
+
+type playlistTag struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func decodeTags(raw json.RawMessage) []playlistTag {
+	var rows []map[string]json.RawMessage
+	if json.Unmarshal(raw, &rows) != nil {
+		// Some platforms group tags: {"语种":[{id,name}], ...}
+		var groups map[string][]map[string]json.RawMessage
+		if json.Unmarshal(raw, &groups) != nil {
+			return nil
+		}
+		for _, group := range groups {
+			rows = append(rows, group...)
+		}
+	}
+	// Grouped tags: [{name: group, list: [{id, name}]}]
+	flat := []map[string]json.RawMessage{}
+	for _, row := range rows {
+		var children []map[string]json.RawMessage
+		if json.Unmarshal(row["list"], &children) == nil && len(children) > 0 {
+			flat = append(flat, children...)
+		} else {
+			flat = append(flat, row)
+		}
+	}
+	rows = flat
+	seen := map[string]bool{}
+	tags := []playlistTag{}
+	for _, row := range rows {
+		id := text(row["id"])
+		name := text(row["name"])
+		if id == "" || name == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		tags = append(tags, playlistTag{ID: id, Name: name})
+		if len(tags) >= 80 {
+			break
+		}
+	}
+	return tags
+}
+
+// GET /api/mihome/playlist-tags?source=
+func (a *app) playlistTags(w http.ResponseWriter, r *http.Request) {
+	source := discoverSource(r)
+	meta, err := a.lxClient().songListTags(r.Context(), source)
+	if err != nil {
+		lxFailure(w, err)
+		return
+	}
+	tags := decodeTags(meta["hotTag"])
+	if len(tags) == 0 {
+		tags = decodeTags(meta["tags"])
+	}
+	// sortList ids may be numbers (tx); decodeTags normalises via text().
+	sorts := decodeTags(meta["sortList"])
+	writeJSON(w, http.StatusOK, map[string]any{"source": source, "tags": tags, "sorts": sorts})
+}
+
+// GET /api/mihome/playlists?source=&tag=&sort=&page=&q=
+func (a *app) playlists(w http.ResponseWriter, r *http.Request) {
+	source := discoverSource(r)
+	page := discoverPage(r)
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	var list []json.RawMessage
+	var meta map[string]json.RawMessage
+	var err error
+	if query != "" {
+		if len(query) > 120 {
+			rejected(w, http.StatusBadRequest, "请输入 1 到 120 个字符的搜索词。")
+			return
+		}
+		list, meta, err = a.lxClient().songListSearch(r.Context(), source, query, page)
+	} else {
+		sortID := strings.TrimSpace(r.URL.Query().Get("sort"))
+		if sortID == "" {
+			sortID = "hot"
+		}
+		if len(sortID) > 40 || len(r.URL.Query().Get("tag")) > 120 {
+			rejected(w, http.StatusBadRequest, "歌单参数无效。")
+			return
+		}
+		list, meta, err = a.lxClient().songList(r.Context(), source, sortID, r.URL.Query().Get("tag"), page)
+	}
+	if err != nil {
+		lxFailure(w, err)
+		return
+	}
+	items := make([]lxEntity, 0, len(list))
+	for _, raw := range list {
+		if entry, ok := decodeEntity("playlist", source, raw); ok {
+			a.storeEntity(entry)
+			items = append(items, entry.entity)
+		}
+	}
+	total, _ := strconv.Atoi(text(meta["total"]))
+	limit, _ := strconv.Atoi(text(meta["limit"]))
+	if limit <= 0 {
+		limit = len(list)
+	}
+	hasMore := len(list) > 0 && (total == 0 || page*limit < total)
+	if total >= 99999 {
+		hasMore = len(list) > 0
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": items, "source": source, "page": page, "total": total, "hasMore": hasMore,
+	})
+}
+
+// GET /api/mihome/playlist?id=<opaque>&page=
+func (a *app) playlistDetail(w http.ResponseWriter, r *http.Request) {
+	entry, ok := a.takeEntity(r.URL.Query().Get("id"))
+	if !ok || entry.entity.Kind != "playlist" {
+		rejected(w, http.StatusNotFound, "歌单结果已过期，请重新打开。")
+		return
+	}
+	page := discoverPage(r)
+	list, meta, err := a.lxClient().songListDetail(r.Context(), entry.entity.Source, entry.rawID, page)
+	if err != nil {
+		lxFailure(w, err)
+		return
+	}
+	playlist := entry.entity
+	var info map[string]json.RawMessage
+	if json.Unmarshal(meta["info"], &info) == nil {
+		if name := text(info["name"]); name != "" {
+			playlist.Name = name
+		}
+		if author := text(info["author"]); author != "" {
+			playlist.Singer = author
+		}
+		if desc := strings.TrimSpace(text(info["desc"])); desc != "" {
+			if len([]rune(desc)) > 300 {
+				desc = string([]rune(desc)[:300]) + "…"
+			}
+			playlist.Detail = desc
+		}
+		if play := text(info["play_count"]); play != "" {
+			playlist.PlayCount = play
+		}
+	}
+	total, _ := strconv.Atoi(text(meta["total"]))
+	songs := a.storeSongs(entry.entity.Source, list, 0)
+	if total < len(songs) {
+		total = len(songs)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"playlist": playlist, "songs": songs, "page": page, "total": total,
+		"hasMore": len(list) > 0 && total > page*len(list),
 	})
 }

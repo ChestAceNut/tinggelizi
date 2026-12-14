@@ -94,7 +94,7 @@ tbody tr:hover { background:#eeede6; }
 .art-dot { position:absolute; inset:0; display:grid; place-items:center; background:#292b2766; color:#fff; opacity:0; transition:opacity .15s; }
 .album:hover .art-dot, .album:focus-visible .art-dot { opacity:1; }
 .album-art { width:100%; height:auto; aspect-ratio:1; border-radius:5px; }
-.albums { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; }
+.albums { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:18px; }
 .album { display:block; min-width:0; padding:0; text-align:left; }
 .album strong, .album span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .cover-title { margin-top:10px; font-size:12px; font-weight:600; }
@@ -394,7 +394,7 @@ img,svg,video { max-width:100%; }
   .brand-mark { width:32px; height:32px; }
   .brand-word strong { font-size:16px; }
   .brand-word small,.nav-caption,.device-area { display:none; }
-  .sidenav nav { flex:1; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:2px; }
+  .sidenav nav { flex:1; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; }
   .nav-item { flex-direction:column; justify-content:center; gap:2px; min-height:50px; padding:4px 2px; border-left:0; font-size:11px; text-align:center; }
   .nav-glyph { width:19px; height:19px; }
   .nav-text { flex:none; font-size:11px; line-height:1.2; white-space:nowrap; }
@@ -576,6 +576,7 @@ img,svg,video { max-width:100%; }
       <span class="nav-caption">音乐</span>
       <nav aria-label="音乐导航">
         <button class="nav-item" data-view="online" aria-label="在线音乐"><svg class="ico nav-glyph" aria-hidden="true"><use href="#i-note"/></svg><span class="nav-text">在线音乐</span></button>
+        <button class="nav-item" data-view="playlists" aria-label="歌单"><svg class="ico nav-glyph" aria-hidden="true"><use href="#i-list"/></svg><span class="nav-text">歌单</span></button>
         <button class="nav-item" data-view="charts" aria-label="排行榜"><svg class="ico nav-glyph" aria-hidden="true"><use href="#i-chart"/></svg><span class="nav-text">排行榜</span></button>
         <button class="nav-item" data-view="mihome" aria-label="小爱设备"><svg class="ico nav-glyph" aria-hidden="true"><use href="#i-speaker"/></svg><span class="nav-text">小爱设备</span></button>
         <button class="nav-item" data-view="favorites" aria-label="我的收藏"><svg class="ico nav-glyph" aria-hidden="true"><use href="#i-heart"/></svg><span class="nav-text">我的收藏</span></button>
@@ -703,6 +704,7 @@ img,svg,video { max-width:100%; }
             <button type="button" data-type="song" aria-pressed="true">歌曲</button>
             <button type="button" data-type="singer" aria-pressed="false">歌手</button>
             <button type="button" data-type="album" aria-pressed="false">专辑</button>
+            <button type="button" data-type="playlist" aria-pressed="false">歌单</button>
           </div>
           <div class="lx-platforms" role="group" aria-label="音乐平台">
             <button type="button" data-source="kw" aria-pressed="true">酷我</button>
@@ -768,6 +770,34 @@ img,svg,video { max-width:100%; }
               </nav>
             </div>
           </div>
+        </section>
+      </div>
+      <div class="page pl-layout" id="playlists-panel" hidden>
+        <section class="pl-card" aria-labelledby="pl-title">
+          <div class="pl-top">
+            <h2 class="pl-title" id="pl-title">歌单</h2>
+            <div class="pl-search">
+              <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+              <input id="pl-query" type="search" maxlength="120" autocomplete="off" placeholder="搜索歌单" aria-label="搜索歌单">
+              <button type="button" class="lx-go" id="pl-search">搜索</button>
+            </div>
+          </div>
+          <div class="pl-controls">
+            <div class="pl-platforms" id="pl-platforms" role="group" aria-label="音乐平台"></div>
+            <label class="pl-category"><select id="pl-tag" aria-label="歌单分类"><option value="">全部分类</option></select>
+            </label>
+            <div class="pl-sorts" id="pl-sorts" role="group" aria-label="排序"></div>
+          </div>
+          <p class="lx-alert pl-alert" id="pl-alert" role="status"></p>
+          <div id="pl-browse">
+            <div class="pl-hero" id="pl-hero" hidden></div>
+            <ul class="pl-grid" id="pl-grid"></ul>
+            <p class="lx-empty pl-empty" id="pl-empty">正在加载歌单…</p>
+            <nav class="lx-pagination pl-pagination" id="pl-pagination" aria-label="歌单分页" hidden>
+              <button type="button" class="lx-act" id="pl-prev">上一页</button><span id="pl-page">第 1 页</span><button type="button" class="lx-act" id="pl-next">下一页</button>
+            </nav>
+          </div>
+          <div id="pl-detail" hidden></div>
         </section>
       </div>
       <div class="page np-page" id="now-panel" aria-label="正在播放" hidden>
@@ -1719,7 +1749,7 @@ img,svg,video { max-width:100%; }
       if (state.view === 'queue') renderList();
     }
     function view(name) {
-      const validViews = ['queue', 'favorites', 'mihome', 'online', 'charts', 'now'];
+      const validViews = ['queue', 'favorites', 'mihome', 'online', 'playlists', 'charts', 'now'];
       if (!validViews.includes(name)) name = 'online';
       if (name === 'now' && state.view !== 'now') previousView = state.view;
       const changed = state.view !== name;
@@ -1731,6 +1761,7 @@ img,svg,video { max-width:100%; }
         favorites: ['我的收藏', '收藏歌曲'],
         mihome: ['小爱设备'],
         online: ['在线音乐'],
+        playlists: ['歌单'],
         charts: ['排行榜'],
         now: ['正在播放']
       }[name];
@@ -1743,6 +1774,7 @@ img,svg,video { max-width:100%; }
       $('mihome-panel').hidden = !devicesView;
       $('online-panel').hidden = !onlineView;
       $('charts-panel').hidden = name !== 'charts';
+      $('playlists-panel').hidden = name !== 'playlists';
       $('now-panel').hidden = !nowView;
       if (nowView) { lyricState.active = -2; requestAnimationFrame(() => { paintLyrics(); ensureLyricClock(); }); }
       requestAnimationFrame(() => marqueeEls.forEach(marqueeMeasure));
@@ -1775,6 +1807,7 @@ img,svg,video { max-width:100%; }
         else button.removeAttribute('aria-current');
       }
       if (devicesView) window.dispatchEvent(new Event('mihome-open'));
+      else if (name === 'playlists') window.dispatchEvent(new Event('playlists-open'));
       else if (name === 'charts') window.dispatchEvent(new Event('charts-open'));
       else if (onlineView) window.dispatchEvent(new Event('online-open'));
       else if (nowView) paintPlayer();
