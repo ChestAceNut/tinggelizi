@@ -7,7 +7,7 @@ COPY index.html mihome.css mihome.js online.js icon.png ./
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tinggelizi .
 
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata wget \
+RUN apk add --no-cache ca-certificates tzdata wget su-exec \
  && addgroup -S tinggelizi && adduser -S -G tinggelizi -h /data tinggelizi \
  && mkdir -p /data /music && chown -R tinggelizi:tinggelizi /data /music
 COPY --from=build /tinggelizi /usr/local/bin/tinggelizi
@@ -15,9 +15,8 @@ ENV BIND_ADDR=0.0.0.0 \
     DATA_DIR=/data \
     MUSIC_DIR=/music \
     TZ=Asia/Shanghai
-USER tinggelizi
 VOLUME ["/data"]
 EXPOSE 9528 9529
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO- http://127.0.0.1:9528/healthz || exit 1
-ENTRYPOINT ["/usr/local/bin/tinggelizi"]
+ENTRYPOINT ["/bin/sh", "-c", "mkdir -p /data && chown -R tinggelizi:tinggelizi /data && exec su-exec tinggelizi /usr/local/bin/tinggelizi"]

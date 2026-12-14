@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -1238,11 +1237,11 @@ func newBootstrapApp(host string, provider xiaomi, media *mediaStore, lx *lxClie
 	if a.lxConfiguredFlag && a.lx != nil {
 		log.Printf("洛雪: %s", a.lx.base.String())
 	} else {
-		log.Printf("洛雪尚未配置：打开网页完成首次配置（填洛雪地址和你的洛雪账号）")
+		log.Printf("洛雪: 未配置")
 	}
 	byUser, legacy, err := loadCredentialsMap(credentials)
 	if err != nil {
-		log.Printf("mihome stored session unavailable: %v；需要重新扫码", err)
+		log.Printf("mihome session unavailable: %v", err)
 		a.clearCredentials()
 	} else {
 		a.persistedByUser = byUser
@@ -1400,7 +1399,7 @@ func main() {
 	flag.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 	addressExplicit := visited["lx"] || strings.TrimSpace(os.Getenv("LX_ADDRESS")) != ""
 	// 拉流地址优先级：STREAM_HOST > -public/PUBLIC_URL > 自动识别（物理网卡优先）。
-	streamBase, streamSource := resolveStreamBase(os.Getenv("STREAM_HOST"), *public, *lanPort)
+	streamBase, _ := resolveStreamBase(os.Getenv("STREAM_HOST"), *public, *lanPort)
 	lx, err := newLXClient(*lxAddress)
 	if err != nil {
 		log.Fatalf("洛雪服务地址无效: %v", err)
@@ -1420,15 +1419,13 @@ func main() {
 	}
 	media.refresh()
 	base := streamBase
-	var lanCandidates []lanCandidate
 	lanReady := false
 	if lanListener, err := net.Listen("tcp4", "0.0.0.0:"+strconv.Itoa(*lanPort)); err != nil {
-		log.Printf("推流端口不可用: %v；音箱播放将不可用", err)
+		log.Printf("推流端口不可用: %v", err)
 	} else {
 		if base == "" {
-			if best, candidates, ok := detectLanAddress(); ok {
+			if best, _, ok := detectLanAddress(); ok {
 				base = "http://" + best.IP + ":" + strconv.Itoa(*lanPort)
-				lanCandidates = candidates
 			}
 		}
 		lanServer := &http.Server{Handler: media.streamHandler(), ReadHeaderTimeout: 4 * time.Second, IdleTimeout: 60 * time.Second}
@@ -1440,15 +1437,9 @@ func main() {
 		lanReady = base != ""
 	}
 	if base == "" {
-		log.Printf("未找到局域网地址，音箱无法拉流；设 STREAM_HOST=<电脑局域网IP> 后重启")
-	} else if len(lanCandidates) > 0 {
-		parts := make([]string, 0, len(lanCandidates))
-		for _, c := range lanCandidates {
-			parts = append(parts, fmt.Sprintf("%s=%s(%d)", c.Name, c.IP, c.Score))
-		}
-		log.Printf("音箱拉流地址: %s/stream/<token>（%s；不对设 STREAM_HOST=<电脑局域网IP>）", base, streamSource)
+		log.Printf("音箱拉流地址: 未找到")
 	} else {
-		log.Printf("音箱拉流地址: %s/stream/<token>（%s）", base, streamSource)
+		log.Printf("音箱拉流地址: %s", base)
 	}
 
 	credentials := defaultCredentialStore()
