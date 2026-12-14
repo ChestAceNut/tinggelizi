@@ -8,5 +8,8 @@ music/
 *.txt
 *.sh
 *.cjs
+.tinggelizi-lx-address
 .sound-isle-lx-address
+.tinggelizi-lx-admin-password
+.sound-isle-lx-admin-password
 %SystemDrive%/

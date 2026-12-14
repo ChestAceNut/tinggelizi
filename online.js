@@ -7,7 +7,7 @@
   const empty = $('lx-empty');
   const songs = $('lx-songs');
   const playAll = $('lx-play-all');
-  const searchStorageKey = 'soundisle.online.search';
+  const searchStorageKey = 'tinggelizi.online.search';
   let currentSongs = [];
   let restoredBase = '';
   const searchAlert = $('lx-search-alert');
@@ -52,7 +52,7 @@
   const typeButtons = [...document.querySelectorAll('.lx-types button')];
   const detailBox = $('lx-detail');
   let baseLoaded = false;
-  const baseStorageKey = 'soundisle.lx.address';
+  const baseStorageKey = 'tinggelizi.lx.address';
 
   async function request(path, options = {}) {
     const headers = Object.assign({}, options.headers);
@@ -1011,7 +1011,7 @@ async function queueNextOnSpeaker(song, button) {
       else resetResults('暂无结果');
     });
   }
-  window.addEventListener('soundisle-now', (event) => {
+  window.addEventListener('tinggelizi-now', (event) => {
     const name = event.detail?.name || '';
     if (name === nowName) return;
     nowName = name;

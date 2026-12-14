@@ -18,7 +18,7 @@ import (
 type lxAddressStore struct{ path string }
 
 func (s *lxAddressStore) passwordPath() string {
-	return filepath.Join(filepath.Dir(s.path), ".sound-isle-lx-admin-password")
+	return filepath.Join(filepath.Dir(s.path), ".tinggelizi-lx-admin-password")
 }
 
 func (s *lxAddressStore) LoadPassword() (string, error) {
@@ -26,6 +26,13 @@ func (s *lxAddressStore) LoadPassword() (string, error) {
 		return "", os.ErrNotExist
 	}
 	data, err := os.ReadFile(s.passwordPath())
+	if errors.Is(err, os.ErrNotExist) {
+		// Migrate the pre-rename file: read old, write new.
+		if old, oldErr := os.ReadFile(filepath.Join(filepath.Dir(s.path), ".sound-isle-lx-admin-password")); oldErr == nil {
+			data, err = old, nil
+			_ = writeFileAtomic(s.passwordPath(), string(old), 0o600)
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -75,6 +82,13 @@ func (s *lxAddressStore) Load() (string, error) {
 		return "", os.ErrNotExist
 	}
 	data, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		// Migrate the pre-rename file: read old, write new.
+		if old, oldErr := os.ReadFile(filepath.Join(filepath.Dir(s.path), ".sound-isle-lx-address")); oldErr == nil {
+			data, err = old, nil
+			_ = writeFileAtomic(s.path, strings.TrimSpace(string(old)), 0o600)
+		}
+	}
 	if err != nil {
 		return "", err
 	}

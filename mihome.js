@@ -103,7 +103,7 @@
   let account = { stage: 'signed_out', devices: [] };
   let me = null;
   fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(d => { me = d?.user || null; window.dispatchEvent(new CustomEvent('tinggelizi-auth', { detail: me })); paint(); }).catch(() => {});
-  const accountChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sound-isle-account') : null;
+  const accountChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tinggelizi-account') : null;
   let actionInFlight = false;
   let reading = false;
   let stateRequested = false;

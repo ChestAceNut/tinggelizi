@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0e2233">
-  <link rel="icon" href="/icon.png?v=20261214rowplay1" type="image/png">
-  <link rel="apple-touch-icon" href="/icon.png?v=20261214rowplay1">
+  <link rel="icon" href="/icon.png?v=20261215rename1" type="image/png">
+  <link rel="apple-touch-icon" href="/icon.png?v=20261215rename1">
   <title>听个栗子 · 音乐播放器</title>
   <style>
 :root { color-scheme: light; --paper:#f5f4ef; --surface:#fffefa; --ink:#292b27; --muted:#696c64; --quiet:#696c64; --line:#dedfd5; --soft:#eaeae2; --accent:#b64a34; --accent-dark:#923a28; --tint:#f3e8e1; --olive:#667155; --navy:#3a2415; --gold:#d98a2b; --dock-height:104px; --sidebar:220px; --radius:10px; font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-synthesis:none; }
@@ -488,7 +488,7 @@ img,svg,video { max-width:100%; }
 .password-submit { background:var(--accent); color:#fff; font-weight:600; }
 .password-submit:disabled { opacity:.55; }
 </style>
-  <link rel="stylesheet" href="./mihome.css?v=20261214rowplay1">
+  <link rel="stylesheet" href="./mihome.css?v=20261215rename1">
 </head>
 <body>
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -542,7 +542,7 @@ img,svg,video { max-width:100%; }
 
   <div class="app">
     <aside class="sidenav" aria-label="侧边栏">
-      <div class="brand"><span class="brand-mark"><img src="/icon.png?v=20261214rowplay1" alt="" width="38" height="38"></span><div class="brand-word"><strong>听个栗子</strong><small>GEMINI NUT</small></div></div>
+      <div class="brand"><span class="brand-mark"><img src="/icon.png?v=20261215rename1" alt="" width="38" height="38"></span><div class="brand-word"><strong>听个栗子</strong><small>GEMINI NUT</small></div></div>
       <span class="nav-caption">音乐</span>
       <nav aria-label="音乐导航">
         <button class="nav-item" data-view="online" aria-label="在线音乐"><svg class="ico nav-glyph" aria-hidden="true"><use href="#i-note"/></svg><span class="nav-text">在线音乐</span></button>
@@ -852,13 +852,22 @@ img,svg,video { max-width:100%; }
   <div class="toast" id="toast" role="status"></div>
 
   <script>
+    // Migrate pre-rename browser storage keys (read old, write new).
+    try {
+      for (const k of ['loopType','output','favorites.v1','pet.pos','online.search','lx.address']) {
+        for (const s of [localStorage, sessionStorage]) {
+          const old = s.getItem('soundisle.' + k);
+          if (old !== null && s.getItem('tinggelizi.' + k) === null) s.setItem('tinggelizi.' + k, old);
+        }
+      }
+    } catch { /* storage may be unavailable */ }
     const library = new Map();
     const state = { current: '', queue: [], favorites: new Set(), view: 'online', output: 'local', position: 0, playing: false, pending: false, loopType: 2, queueFinished: false, queueStopped: false, volume: 65, lastVolume: 65, speaker: null, speakerStatus: null, speakerVolume: 30, speakerLastVolume: 30, speakerQueue: [], speakerQueueIndex: -1, optimisticQueue: [], nowName: '', nowArtist: '' };
     const speakerMode = () => state.output === 'speaker' && Boolean(state.speaker);
     // Official XiaoAi loop values: 0 single, 1 list, 2 order, 3 shuffle.
     const loopLabels = { 0: '单曲循环', 1: '列表循环', 2: '顺序播放', 3: '随机播放' };
     try {
-      const savedLoopRaw = localStorage.getItem('soundisle.loopType');
+      const savedLoopRaw = localStorage.getItem('tinggelizi.loopType');
       const savedLoop = savedLoopRaw === null ? NaN : Number(savedLoopRaw);
       if ([0, 1, 2, 3].includes(savedLoop)) state.loopType = savedLoop;
     } catch { /* 默认顺序播放 */ }
@@ -876,7 +885,7 @@ img,svg,video { max-width:100%; }
     function setLoopMode(value, syncSpeaker = true) {
       if (![0, 1, 2, 3].includes(value)) return;
       state.loopType = value;
-      try { localStorage.setItem('soundisle.loopType', String(value)); } catch { /* 忽略 */ }
+      try { localStorage.setItem('tinggelizi.loopType', String(value)); } catch { /* 忽略 */ }
       paintLoopMode();
       if (syncSpeaker && state.speaker) speakerControl('loop', value);
     }
@@ -1099,10 +1108,10 @@ img,svg,video { max-width:100%; }
     let restoreSpeaker = false;
     let pendingPushSpeaker = false;
     try {
-      const savedOutput = sessionStorage.getItem('soundisle.output') ?? localStorage.getItem('soundisle.output');
+      const savedOutput = sessionStorage.getItem('tinggelizi.output') ?? localStorage.getItem('tinggelizi.output');
       restoreSpeaker = savedOutput === 'speaker';
-      if (sessionStorage.getItem('soundisle.output') === null) localStorage.removeItem('soundisle.output');
-      sessionStorage.setItem('soundisle.output', restoreSpeaker ? 'speaker' : 'local');
+      if (sessionStorage.getItem('tinggelizi.output') === null) localStorage.removeItem('tinggelizi.output');
+      sessionStorage.setItem('tinggelizi.output', restoreSpeaker ? 'speaker' : 'local');
     } catch { restoreSpeaker = false; }
 
     function el(tag, className, text) {
@@ -1179,7 +1188,7 @@ img,svg,video { max-width:100%; }
       tag.textContent = speaker
         ? (running ? '小爱播放中' : hasSong ? '小爱已暂停' : '小爱待命')
         : (running ? '本机播放中' : hasSong ? '本机已暂停' : '本机待命');
-      window.dispatchEvent(new CustomEvent('soundisle-now', { detail: {
+      window.dispatchEvent(new CustomEvent('tinggelizi-now', { detail: {
         name: $('now-title').textContent, output: state.output, playing: running } }));
     }
     function paintPlayer() {
@@ -1396,7 +1405,7 @@ img,svg,video { max-width:100%; }
           // Server value wins; refresh the local cache from it.
           if (detail.queueLoopType !== state.loopType) {
             state.loopType = detail.queueLoopType;
-            try { localStorage.setItem('soundisle.loopType', String(state.loopType)); } catch { /* 忽略 */ }
+            try { localStorage.setItem('tinggelizi.loopType', String(state.loopType)); } catch { /* 忽略 */ }
             paintLoopMode();
           }
         } else if (!loopSeedAttempted && state.speaker && detail.queueLoopType !== state.loopType) {
@@ -1644,7 +1653,7 @@ img,svg,video { max-width:100%; }
       if (speakerMode()) {
         state.output = 'local';
         restoreSpeaker = false;
-        try { sessionStorage.setItem('soundisle.output', 'local'); } catch { /* storage may be unavailable */ }
+        try { sessionStorage.setItem('tinggelizi.output', 'local'); } catch { /* storage may be unavailable */ }
         window.MiHome?.control('pause').catch(() => {});
         state.speakerStatus = null;
         paintOutput();
@@ -1680,7 +1689,7 @@ img,svg,video { max-width:100%; }
       if (state.output === output) {
         if (output === 'local') {
           restoreSpeaker = false;
-          try { sessionStorage.setItem('soundisle.output', 'local'); } catch { /* storage may be unavailable */ }
+          try { sessionStorage.setItem('tinggelizi.output', 'local'); } catch { /* storage may be unavailable */ }
         }
         return;
       }
@@ -1693,7 +1702,7 @@ img,svg,video { max-width:100%; }
       }
       state.output = output;
       restoreSpeaker = false;
-      try { sessionStorage.setItem('soundisle.output', output); } catch { /* storage may be unavailable */ }
+      try { sessionStorage.setItem('tinggelizi.output', output); } catch { /* storage may be unavailable */ }
       if (output === 'speaker') {
         state.speakerStatus = null;
         window.MiHome?.refreshPlayback();
@@ -1722,7 +1731,7 @@ img,svg,video { max-width:100%; }
         halt(false);
         state.output = 'local';
         restoreSpeaker = false;
-        try { sessionStorage.setItem('soundisle.output', 'local'); } catch { /* storage may be unavailable */ }
+        try { sessionStorage.setItem('tinggelizi.output', 'local'); } catch { /* storage may be unavailable */ }
         paintVolume();
       }
       if ((restoreSpeaker || pendingPushSpeaker) && state.speaker) {
@@ -1841,7 +1850,7 @@ img,svg,video { max-width:100%; }
     const favStore = new Map();
     const favMeta = (track) => ({ searchId: track.searchId, name: track.name || '', singer: track.singer || track.artist || '', album: track.album || '', cover: track.cover || '' });
     function persistFavorites() {
-      try { localStorage.setItem('soundisle.favorites.v1', JSON.stringify([...favStore.values()])); } catch { /* storage may be unavailable */ }
+      try { localStorage.setItem('tinggelizi.favorites.v1', JSON.stringify([...favStore.values()])); } catch { /* storage may be unavailable */ }
       window.dispatchEvent(new CustomEvent('favorites-changed', { detail: { searchIds: [...favStore.keys()] } }));
     }
     function ensureFavoriteEntry(meta, resolve) {
@@ -1859,7 +1868,7 @@ img,svg,video { max-width:100%; }
       return id;
     }
     try {
-      const savedFavs = JSON.parse(localStorage.getItem('soundisle.favorites.v1') || '[]');
+      const savedFavs = JSON.parse(localStorage.getItem('tinggelizi.favorites.v1') || '[]');
       if (Array.isArray(savedFavs)) for (const meta of savedFavs) {
         if (meta && meta.searchId) { favStore.set(meta.searchId, meta); state.favorites.add(ensureFavoriteEntry(meta, false)); }
       }
@@ -2031,7 +2040,7 @@ img,svg,video { max-width:100%; }
     // 宠物：拖动任意位置（鼠标/触摸），点击开菜单切换输出，双击回原位。
     (() => {
       const pet = $('pet'), menu = $('pet-menu'), pop = $('queue-pop');
-      const posKey = 'soundisle.pet.pos';
+      const posKey = 'tinggelizi.pet.pos';
       const clamp = () => {
         const rect = pet.getBoundingClientRect();
         pet.style.left = Math.max(4, Math.min(innerWidth - rect.width - 4, rect.left)) + 'px';
@@ -2277,8 +2286,8 @@ img,svg,video { max-width:100%; }
     paintVolume();
     paintPlayer();
   </script>
-  <script src="./mihome.js?v=20261214rowplay1" defer></script>
-  <script src="./online.js?v=20261214rowplay1" defer></script>
+  <script src="./mihome.js?v=20261215rename1" defer></script>
+  <script src="./online.js?v=20261215rename1" defer></script>
 <script>
 (() => {
   const wrap = document.getElementById('account');

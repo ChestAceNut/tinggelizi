@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -20,7 +19,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -396,7 +394,6 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 	// return mac only from v2/v3 (ip/ssid empty), so merge every extra
 	// source by deviceID/mac and deep-search the merged row. Extra sources
 	// beyond v3 are only queried while net info is still missing.
-	sources := []string{}
 	merge := func(extra []map[string]any) { mergeDeviceRows(rows, extra) }
 	missingNet := func() bool {
 		for _, r := range rows {
@@ -406,19 +403,13 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 		}
 		return len(rows) == 0
 	}
-	if extra, status, err := fetch("v3", true); err == nil {
+	if extra, _, err := fetch("v3", true); err == nil {
 		merge(extra)
-		sources = append(sources, "v3:ok")
-	} else {
-		sources = append(sources, "v3:"+status)
 	}
 	if missingNet() {
 		for _, version := range []string{"v3", "v2"} {
-			if extra, status, err := fetch(version, false); err == nil {
+			if extra, _, err := fetch(version, false); err == nil {
 				merge(extra)
-				sources = append(sources, version+"-nomaster:ok")
-			} else {
-				sources = append(sources, version+"-nomaster:"+status)
 			}
 			if !missingNet() {
 				break
@@ -426,19 +417,13 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 		}
 	}
 	if missingNet() && auth.passToken != "" {
-		if extra, status := x.miioDevices(ctx, auth); len(extra) > 0 {
+		if extra, _ := x.miioDevices(ctx, auth); len(extra) > 0 {
 			merge(extra)
-			sources = append(sources, "miio:ok")
-		} else {
-			sources = append(sources, "miio:"+status)
 		}
 	}
 	if missingNet() && auth.passToken != "" {
-		if extra, status := x.mijiaDevices(ctx, auth); len(extra) > 0 {
+		if extra, _ := x.mijiaDevices(ctx, auth); len(extra) > 0 {
 			merge(extra)
-			sources = append(sources, "mijia:ok")
-		} else {
-			sources = append(sources, "mijia:"+status)
 		}
 	}
 	devices := make([]speaker, 0, len(rows))
@@ -458,25 +443,6 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 			presence = ""
 		}
 		netInfo := deepNetInfo(d)
-		if netInfo.ip == "" || netInfo.ssid == "" || netInfo.signal == "" {
-			missing := []string{}
-			if netInfo.ip == "" {
-				missing = append(missing, "ip")
-			}
-			if netInfo.ssid == "" {
-				missing = append(missing, "ssid")
-			}
-			if netInfo.signal == "" {
-				missing = append(missing, "signal")
-			}
-			// Diagnostic: raw field key paths only, never values, so the
-			// user can paste this line to identify the real field names.
-			keys := keyPaths(d)
-			shapes := valueShapes(d, "address", "ssid", "deviceProfile", "brokerEndpoint", "presence")
-			logNetDiag(strings.Join(missing, ",")+strings.Join(keys, ",")+strings.Join(shapes, ","),
-				fmt.Sprintf("mihome device net diag missing=%s sources=%s shapes=[%s] keys=[%s]",
-					strings.Join(missing, ","), strings.Join(sources, " "), strings.Join(shapes, " "), strings.Join(keys, " ")))
-		}
 		devices = append(devices, speaker{
 			ID: id, Name: name, Hardware: strField(d, "hardware"), Model: strField(d, "model"), Presence: presence,
 			IP: netInfo.ip, MAC: strField(d, "mac"), SSID: netInfo.ssid, Signal: netInfo.signal,
@@ -563,7 +529,7 @@ func isEmptyValue(v any) bool {
 	return false
 }
 
-// sanitizeDiagToken keeps a provider code safe for the one-line diag log.
+// sanitizeDiagToken keeps a provider code short and safe.
 func sanitizeDiagToken(v string) string {
 	var b strings.Builder
 	for _, r := range v {
@@ -578,64 +544,6 @@ func sanitizeDiagToken(v string) string {
 		return "?"
 	}
 	return b.String()
-}
-
-// valueShapes describes the shape (never the value) of selected fields:
-// type, length and structural flags, so a pasted diag line shows whether
-// address/ssid/deviceProfile are empty, an IP, JSON-ish, quoted, etc.
-func valueShapes(row map[string]any, fields ...string) []string {
-	shapes := []string{}
-	for _, field := range fields {
-		v, ok := row[field]
-		if !ok {
-			shapes = append(shapes, field+"=absent")
-			continue
-		}
-		switch typed := v.(type) {
-		case nil:
-			shapes = append(shapes, field+"=null")
-		case string:
-			trimmed := strings.TrimSpace(typed)
-			flags := []string{}
-			switch {
-			case trimmed == "":
-				flags = append(flags, "empty")
-			case net.ParseIP(trimmed) != nil:
-				flags = append(flags, "ip")
-			default:
-				if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-					flags = append(flags, "jsonish")
-				}
-				if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
-					flags = append(flags, "quoted")
-				}
-				if ipv4Pattern.MatchString(trimmed) {
-					flags = append(flags, "has-ipv4")
-				}
-				if strings.Contains(trimmed, ":") {
-					flags = append(flags, "has-colon")
-				}
-				if strings.Contains(trimmed, ".") {
-					flags = append(flags, "has-dot")
-				}
-				if len(flags) == 0 {
-					flags = append(flags, "text")
-				}
-			}
-			shapes = append(shapes, fmt.Sprintf("%s=str:len%d:%s", field, len([]rune(typed)), strings.Join(flags, ",")))
-		case map[string]any:
-			shapes = append(shapes, fmt.Sprintf("%s=map:keys%d", field, len(typed)))
-		case []any:
-			shapes = append(shapes, fmt.Sprintf("%s=array:len%d", field, len(typed)))
-		case float64:
-			shapes = append(shapes, field+"=num")
-		case bool:
-			shapes = append(shapes, field+"=bool")
-		default:
-			shapes = append(shapes, field+"=other")
-		}
-	}
-	return shapes
 }
 
 var ipv4Pattern = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
@@ -882,70 +790,6 @@ func keyTokens(key string) []string {
 	}
 	flush()
 	return tokens
-}
-
-// keyPaths lists nested field key paths (names only, no values) for the
-// diagnostic log line.
-func keyPaths(row map[string]any) []string {
-	seen := map[string]bool{}
-	paths := []string{}
-	var walk func(node any, path string, depth int)
-	walk = func(node any, path string, depth int) {
-		if depth > 6 || len(paths) >= 160 {
-			return
-		}
-		switch typed := node.(type) {
-		case map[string]any:
-			keys := make([]string, 0, len(typed))
-			for k := range typed {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				p := k
-				if path != "" {
-					p = path + "." + k
-				}
-				if !seen[p] {
-					seen[p] = true
-					paths = append(paths, p)
-				}
-				walk(typed[k], p, depth+1)
-			}
-		case []any:
-			for _, v := range typed {
-				walk(v, path+"[]", depth+1)
-			}
-		case string:
-			trimmed := strings.TrimSpace(typed)
-			if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-				var parsed any
-				if json.Unmarshal([]byte(trimmed), &parsed) == nil {
-					walk(parsed, path, depth+1)
-				}
-			}
-		}
-	}
-	walk(row, "", 0)
-	sort.Strings(paths)
-	return paths
-}
-
-var (
-	netDiagMu   sync.Mutex
-	netDiagSeen = map[string]time.Time{}
-)
-
-// logNetDiag throttles the missing-net diagnostic to once per signature
-// per 10 minutes so device refreshes do not spam the server log.
-func logNetDiag(signature, message string) {
-	netDiagMu.Lock()
-	defer netDiagMu.Unlock()
-	if last, ok := netDiagSeen[signature]; ok && time.Since(last) < 10*time.Minute {
-		return
-	}
-	netDiagSeen[signature] = time.Now()
-	log.Print(message)
 }
 
 // strField reads the first non-empty string/number among keys, also looking

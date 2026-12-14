@@ -281,7 +281,6 @@ func (a *app) autoBindOwnSpeakers(s *browserSession) {
 		ids = append(ids, d.ID)
 	}
 	if added := a.bindings().bindUnbound(ids, s.owner); len(added) > 0 {
-		log.Printf("mihome auto-bound %d speaker(s) to %s", len(added), s.owner)
 	}
 }
 

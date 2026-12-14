@@ -23,7 +23,7 @@ import (
 //go:embed index.html mihome.css mihome.js online.js icon.png
 var web embed.FS
 
-const sessionCookie = "sound_isle_session"
+const sessionCookie = "tinggelizi_session"
 const api = "/api/mihome"
 
 type accountState struct {
@@ -237,7 +237,6 @@ func (a *app) sessionForUser(ctx context.Context, user userIdentity) *browserSes
 	if a.legacyPersisted != nil && (user.Admin || a.bindings().userInvolved(user.Name) || !a.bindings().any()) {
 		cred := a.legacyPersisted
 		a.legacyPersisted = nil
-		log.Printf("mihome legacy session claimed by %s", user.Name)
 		return a.restoreAccount(ctx, user.Name, cred)
 	}
 	s := &browserSession{owner: user.Name, lastAccess: time.Now(), state: signedOut(), credentialGeneration: a.credentialGeneration}
@@ -397,7 +396,6 @@ func (a *app) refreshAuth(ctx context.Context, s *browserSession) (kept, definit
 		a.saveCredentials(s)
 		a.mu.Unlock()
 	}
-	log.Printf("mihome serviceToken refreshed via passToken")
 	return true, false
 }
 
@@ -1019,7 +1017,7 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 					writeJSON(w, http.StatusOK, payload)
 					return
 				}
-				// Sound Isle's selected mode is authoritative for its
+				// Tinggelizi's selected mode is authoritative for its
 				// queue. Save it first, then sync the device; if the
 				// sync fails the watcher retries and still honours the
 				// mode, so sequential playback cannot wrap meanwhile.
@@ -1250,7 +1248,6 @@ func newBootstrapApp(host string, provider xiaomi, media *mediaStore, lx *lxClie
 		a.persistedByUser = byUser
 		a.legacyPersisted = legacy
 		if len(byUser) > 0 || legacy != nil {
-			log.Printf("发现已保存的米家会话，将在打开页面时恢复")
 		}
 	}
 	go a.tokenRefreshLoop()
@@ -1449,19 +1446,19 @@ func main() {
 		for _, c := range lanCandidates {
 			parts = append(parts, fmt.Sprintf("%s=%s(%d)", c.Name, c.IP, c.Score))
 		}
-		log.Printf("音箱拉流地址: %s/stream/<token>（%s；候选: %s；不对设 STREAM_HOST=<电脑局域网IP>）", base, streamSource, strings.Join(parts, ", "))
+		log.Printf("音箱拉流地址: %s/stream/<token>（%s；不对设 STREAM_HOST=<电脑局域网IP>）", base, streamSource)
 	} else {
 		log.Printf("音箱拉流地址: %s/stream/<token>（%s）", base, streamSource)
 	}
 
 	credentials := defaultCredentialStore()
-	lxStorePath := filepath.Join(filepath.Dir(*music), ".sound-isle-lx-address")
+	lxStorePath := filepath.Join(filepath.Dir(*music), ".tinggelizi-lx-address")
 	if *dataDir != "" {
 		if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 			log.Fatalf("data dir: %v", err)
 		}
 		credentials = newPlatformCredentialStore(filepath.Join(*dataDir, "mihome-session"))
-		lxStorePath = filepath.Join(*dataDir, ".sound-isle-lx-address")
+		lxStorePath = filepath.Join(*dataDir, ".tinggelizi-lx-address")
 	}
 	server := &http.Server{
 		Handler: newBootstrapApp(host, xiaomi{}, media, lx, *lxPassword, base, lanReady, credentials, &lxAddressStore{path: lxStorePath}, lxBootstrap{addressExplicit: addressExplicit}), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 9 * time.Second,

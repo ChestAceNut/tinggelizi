@@ -114,7 +114,15 @@ func defaultCredentialStore() credentialStore {
 	if err != nil {
 		return nil
 	}
-	return newPlatformCredentialStore(filepath.Join(config, "SoundIsle", "mihome-session"))
+	path := filepath.Join(config, "Tinggelizi", "mihome-session")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		// Migrate the pre-rename credential file if present.
+		if data, readErr := os.ReadFile(filepath.Join(config, "SoundIsle", "mihome-session")); readErr == nil {
+			_ = os.MkdirAll(filepath.Dir(path), 0o700)
+			_ = os.WriteFile(path, data, 0o600)
+		}
+	}
+	return newPlatformCredentialStore(path)
 }
 
 // --- Encryption at rest (Linux/Docker) ---
