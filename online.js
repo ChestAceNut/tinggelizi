@@ -107,7 +107,14 @@
     else previewSong(song, preview);
   }
 
+  const mobileSongs = window.matchMedia('(max-width:680px)');
+  const renderedSongLists = new Map();
+  mobileSongs.addEventListener?.('change', () => {
+    for (const [target, saved] of renderedSongLists) if (target.isConnected) renderSongs(saved.list, target, saved.offset);
+  });
+
   function renderSongs(list, target = songs, offset = null) {
+    renderedSongLists.set(target, { list, offset });
     window.tinggeliziMarquee?.cleanup(target);
     target.className = target === songs ? 'lx-songs' : 'pl-detail-songs';
     if (target === songs) currentSongs = list;
@@ -116,12 +123,17 @@
       const item = element('li', 'lx-song');
       const order = element('span', 'lx-index', String((offset ?? (nav.page - 1) * 20) + index + 1).padStart(2, '0'));
       const text = element('div', 'lx-song-text');
-      const title = element('strong', 'song-marquee marquee-auto');
+      const titleLine = element('div', 'lx-title-line');
+      const title = element('strong', 'lx-song-title song-marquee marquee-auto');
+      title.title = `播放：${song.name}`;
       if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(title, song.name);
       else title.textContent = song.name;
-      if (song.quality) title.append(element('span', 'lx-badge', song.quality));
-      const detail = element('small');
-      if (song.singer) {
+      titleLine.append(title);
+      if (song.quality) titleLine.append(element('span', 'lx-badge', song.quality));
+      const detail = element('small', 'lx-song-detail');
+      if (mobileSongs.matches) {
+        detail.textContent = [song.singer, song.album].filter(Boolean).join(' · ') || '未知歌手';
+      } else if (song.singer) {
         const singerLink = element('button', 'lx-singer-link song-marquee marquee-auto');
         if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(singerLink, song.singer); else singerLink.textContent = song.singer;
         singerLink.type = 'button';
@@ -137,7 +149,7 @@
           detail.append(document.createTextNode(' · '), albumLink);
         }
       } else detail.textContent = song.album || '未知歌手';
-      text.append(title, detail);
+      text.append(titleLine, detail);
       const duration = element('span', 'lx-dur', song.interval || '—');
 
       const actions = element('div', 'lx-song-actions');
@@ -165,9 +177,10 @@
           track: { name: song.name, singer: song.singer, album: song.album || '', searchId: song.id, cover: song.cover || '' } } }));
       });
       actions.append(next, preview, push, fav);
-      item.title = `播放：${song.name}`;
       item.addEventListener('click', (event) => {
         if (event.target.closest('button') || (window.tinggeliziIsTap && !window.tinggeliziIsTap(event))) return;
+        // Mobile: only title/cover play; singer/album/blank row areas are inert.
+        if (mobileSongs.matches && !event.target.closest('.lx-song-title,.lx-cover')) return;
         playOnCurrentOutput(song, preview, push);
       });
 
