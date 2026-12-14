@@ -24,6 +24,20 @@ go run .
 
 ## Docker
 
+```yaml
+services:
+  tinggelizi:
+    image: ghcr.io/chestacenut/tinggelizi:latest
+    container_name: tinggelizi
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: Asia/Shanghai
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+```
+
 ```bash
 docker compose up -d
 ```
