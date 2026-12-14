@@ -54,11 +54,10 @@ docker compose up -d
 | `BIND_ADDR` | 网页监听地址（默认 `127.0.0.1`） |
 | `DATA_DIR` | 数据目录（Docker 默认 `/data`） |
 
-仅供局域网使用，不要映射到公网。
 
 ## License
 
-暂无。
+[MIT](LICENSE)
 
 ## 致谢
 
