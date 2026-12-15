@@ -223,8 +223,11 @@ body[data-view="now"] .player { bottom:0; }
 .queue-pop-head h2 { margin:0; font-size:15px; }
 .queue-pop-head button { color:var(--muted); font-size:13px; }
 .queue-pop-items { flex:1; overflow-y:auto; margin:0; padding:0 8px; list-style:none; }
-.queue-pop-items li { display:flex; align-items:center; gap:4px; }
-.queue-pop-items .queue-track { flex:1; display:flex; align-items:center; gap:10px; min-width:0; padding:7px 8px; border-radius:8px; text-align:left; }
+.queue-pop-items li { display:flex; align-items:center; gap:4px; height:58px; box-sizing:border-box; }
+.queue-pop-items li.queue-section { height:30px; align-items:flex-end; }
+.queue-pop-items li.queue-spacer { display:block; padding:0; }
+.queue-pop-items { overscroll-behavior:contain; scrollbar-gutter:stable; }
+.queue-pop-items .queue-track { flex:1; height:100%; box-sizing:border-box; display:flex; align-items:center; gap:10px; min-width:0; padding:7px 8px; border-radius:8px; text-align:left; }
 .queue-pop-items .queue-track:hover { background:var(--soft); }
 .queue-pop-items .queue-track[aria-current="true"] { background:var(--tint); color:var(--accent-dark); }
 .queue-remove { flex:none; width:28px; height:28px; border-radius:6px; color:#b0b1a6; font-size:14px; }
@@ -1732,50 +1735,96 @@ img,svg,video { max-width:100%; }
       renderList(); renderQueue();
       toast('已清空待播队列');
     }
+    // Windowed queue rendering: 293+ rows used to be rebuilt (x2 lists)
+    // on every state poll, blocking the lyric rAF. Now only ~30 visible
+    // rows exist in DOM, polls with an unchanged signature are no-ops,
+    // and a hidden panel builds nothing until opened.
+    const queueCache = { sig: '', rows: [], offsets: [], total: 0, start: -1, end: -1, count: -1 };
+    const QUEUE_ROW_H = 58, QUEUE_SECTION_H = 30;
+    function queueRows(entries) {
+      const rows = []; let lastKind = '';
+      for (const entry of entries) {
+        if (entry.kind !== lastKind) { lastKind = entry.kind; rows.push({ section: entry.kind === 'speaker' ? '小爱音箱' : '本机' }); }
+        rows.push({ entry });
+      }
+      return rows;
+    }
+    function buildQueueRow(row) {
+      if (row.section) return el('li', 'queue-section', row.section);
+      const entry = row.entry;
+      const item = el('li');
+      const button = el('button', 'queue-track');
+      button.type = 'button';
+      if (entry.current) button.setAttribute('aria-current', 'true');
+      button.title = entry.current ? '正在播放' : `播放 ${entry.name}`;
+      const statusText = entry.kind === 'speaker' && !entry.current
+        ? (entry.status === 'pending' ? '待解析' : entry.status === 'resolving' ? '解析中' : entry.status === 'failed' ? '解析失败·点重试' : '就绪') : '';
+      button.append(cover(entry), textBlock(entry, 'queue'),
+        ...(statusText && !entry.current ? [] : [el('span', 'queue-output', entry.kind === 'speaker' ? (entry.current ? '小爱 · 播放中' : '小爱待播') : (entry.current ? '本机 · 播放中' : '本机'))]),
+        ...(statusText ? [el('span', `queue-status ${entry.status}`, statusText)] : []),
+        el('span', 'numeric', entry.resolving ? '解析中' : entry.failed ? '不可用' : entry.pendingResolve ? '待解析' : time(entry.seconds)));
+      button.addEventListener('click', () => playUnifiedEntry(entry));
+      item.append(button);
+      if (!entry.current) {
+        const remove = el('button', 'queue-remove', '✕');
+        remove.type = 'button';
+        remove.title = `从队列移除 ${entry.name}`;
+        remove.setAttribute('aria-label', remove.title);
+        remove.addEventListener('click', () => removeUnifiedEntry(entry));
+        item.append(remove);
+      }
+      return item;
+    }
+    function renderQueueWindow(scrollToCurrent = false) {
+      const list = $('queue-pop-items');
+      const { rows, offsets, total } = queueCache;
+      if (scrollToCurrent) {
+        const cur = rows.findIndex((row) => row.entry?.current);
+        if (cur >= 0) list.scrollTop = Math.max(0, offsets[cur] - (list.clientHeight || 400) / 3);
+      }
+      const viewH = list.clientHeight || 400;
+      const top = list.scrollTop, bottom = top + viewH;
+      let start = rows.findIndex((row, i) => offsets[i] + (row.section ? QUEUE_SECTION_H : QUEUE_ROW_H) > top);
+      if (start < 0) start = Math.max(0, rows.length - 1);
+      let end = start;
+      while (end < rows.length && offsets[end] < bottom) end++;
+      start = Math.max(0, start - 6);
+      end = Math.min(rows.length, end + 8);
+      if (!scrollToCurrent && start === queueCache.start && end === queueCache.end && list.childElementCount) return;
+      queueCache.start = start; queueCache.end = end;
+      const nodes = [];
+      if (start > 0) { const sp = el('li', 'queue-spacer'); sp.style.height = `${offsets[start]}px`; sp.setAttribute('aria-hidden', 'true'); nodes.push(sp); }
+      for (let i = start; i < end; i++) nodes.push(buildQueueRow(rows[i]));
+      if (end < rows.length) { const sp = el('li', 'queue-spacer'); sp.style.height = `${total - offsets[end]}px`; sp.setAttribute('aria-hidden', 'true'); nodes.push(sp); }
+      const keepTop = list.scrollTop;
+      list.replaceChildren(...nodes);
+      if (list.scrollTop !== keepTop) list.scrollTop = keepTop;
+    }
+    let queueScrollRaf = 0;
+    function onQueueScroll() {
+      if (queueScrollRaf) return;
+      queueScrollRaf = requestAnimationFrame(() => { queueScrollRaf = 0; renderQueueWindow(); });
+    }
     function renderQueue() {
       const entries = unifiedEntries();
-      const buildRows = (withRemove) => {
-        const rows = [];
-        let lastKind = '';
-        for (const entry of entries) {
-          if (entry.kind !== lastKind) {
-            lastKind = entry.kind;
-            const section = el('li', 'queue-section', entry.kind === 'speaker' ? '小爱音箱' : '本机');
-            rows.push(section);
-          }
-          const item = el('li');
-          const button = el('button', 'queue-track');
-          button.type = 'button';
-          if (entry.current) button.setAttribute('aria-current', 'true');
-          button.title = entry.current ? '正在播放' : `播放 ${entry.name}`;
-          const statusText = entry.kind === 'speaker' && !entry.current
-            ? (entry.status === 'pending' ? '待解析' : entry.status === 'resolving' ? '解析中' : entry.status === 'failed' ? '解析失败·点重试' : '就绪')
-            : '';
-          button.append(cover(entry), textBlock(entry, 'queue'),
-            ...(statusText && !entry.current ? [] : [el('span', 'queue-output', entry.kind === 'speaker' ? (entry.current ? '小爱 · 播放中' : '小爱待播') : (entry.current ? '本机 · 播放中' : '本机'))]),
-            ...(statusText ? [el('span', `queue-status ${entry.status}`, statusText)] : []),
-            el('span', 'numeric', entry.resolving ? '解析中' : entry.failed ? '不可用' : entry.pendingResolve ? '待解析' : time(entry.seconds)));
-          button.addEventListener('click', () => playUnifiedEntry(entry));
-          item.append(button);
-          if (withRemove && !entry.current) {
-            const remove = el('button', 'queue-remove', '✕');
-            remove.type = 'button';
-            remove.title = `从队列移除 ${entry.name}`;
-            remove.setAttribute('aria-label', remove.title);
-            remove.addEventListener('click', () => removeUnifiedEntry(entry));
-            item.append(remove);
-          }
-          rows.push(item);
-        }
-        return rows;
-      };
-      $('queue-items').replaceChildren(...buildRows(false));
-      $('queue-pop-items').replaceChildren(...buildRows(true));
-      $('queue-count').textContent = `${entries.length} 首`;
-      $('queue-badge').textContent = entries.length;
-      $('np-queue-badge').textContent = entries.length;
-      $('queue-pop-count').textContent = `${entries.length} 首`;
-      $('queue-pop-empty').hidden = entries.length > 0;
+      if (entries.length !== queueCache.count) {
+        queueCache.count = entries.length;
+        $('queue-count').textContent = `${entries.length} 首`;
+        $('queue-badge').textContent = entries.length;
+        $('np-queue-badge').textContent = entries.length;
+        $('queue-pop-count').textContent = `${entries.length} 首`;
+        $('queue-pop-empty').hidden = entries.length > 0;
+      }
+      const sig = entries.map((e) => [e.kind, e.index, e.queueId || e.id || '', e.current ? 1 : 0, e.status || '', e.resolving ? 1 : 0, e.pendingResolve ? 1 : 0, e.failed ? 1 : 0, e.name].join(':')).join('|');
+      if (sig === queueCache.sig) return; // state poll, nothing changed
+      queueCache.sig = sig;
+      queueCache.rows = queueRows(entries);
+      queueCache.offsets = [];
+      let y = 0;
+      for (const row of queueCache.rows) { queueCache.offsets.push(y); y += row.section ? QUEUE_SECTION_H : QUEUE_ROW_H; }
+      queueCache.total = y;
+      queueCache.start = queueCache.end = -1;
+      if (!$('queue-pop').hidden) renderQueueWindow();
       if (state.view === 'queue') renderList();
     }
     function view(name) {
@@ -2596,8 +2645,9 @@ img,svg,video { max-width:100%; }
         pop.hidden = !pop.hidden;
         $('queue-open').setAttribute('aria-expanded', String(!pop.hidden));
         $('np-queue-open').setAttribute('aria-expanded', String(!pop.hidden));
-        if (!pop.hidden) renderQueue();
+        if (!pop.hidden) { renderQueue(); requestAnimationFrame(() => renderQueueWindow(true)); }
       };
+      $('queue-pop-items').addEventListener('scroll', onQueueScroll, { passive: true });
       $('queue-open').addEventListener('click', toggleQueuePop);
       $('np-queue-open').addEventListener('click', toggleQueuePop);
       $('queue-pop-close').addEventListener('click', () => { pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); $('np-queue-open').setAttribute('aria-expanded', 'false'); });
