@@ -54,6 +54,8 @@ type lxSource struct {
 	Status        string   `json:"status,omitempty"`
 	Error         string   `json:"error,omitempty"`
 	RequireUnsafe bool     `json:"requireUnsafe,omitempty"`
+	Owner         string   `json:"owner,omitempty"`
+	IsPublic      bool     `json:"isPublic,omitempty"`
 }
 
 type lxImportResult struct {
@@ -65,6 +67,7 @@ type lxImportResult struct {
 	RequireUnsafe bool     `json:"requireUnsafe,omitempty"`
 	DisabledVM    bool     `json:"disabledVM,omitempty"`
 	Supported     []string `json:"supportedSources,omitempty"`
+	Owner         string   `json:"owner,omitempty"`
 }
 
 func newLXClient(raw string) (*lxClient, error) {
@@ -79,6 +82,12 @@ func newLXClient(raw string) (*lxClient, error) {
 }
 
 func (l *lxClient) do(ctx context.Context, method, path string, query url.Values, body any, password string) (int, []byte, error) {
+	return l.doAs(ctx, method, path, query, body, password, "", "")
+}
+
+// doAs additionally sends the lxserver user identity (x-user-name +
+// x-user-token) so per-user custom sources are visible/usable.
+func (l *lxClient) doAs(ctx context.Context, method, path string, query url.Values, body any, password, username, token string) (int, []byte, error) {
 	address := *l.base
 	address.Path += path
 	if query != nil {
@@ -101,6 +110,10 @@ func (l *lxClient) do(ctx context.Context, method, path string, query url.Values
 	}
 	if password != "" {
 		req.Header.Set("x-frontend-auth", password)
+	}
+	if username != "" && token != "" {
+		req.Header.Set("x-user-name", username)
+		req.Header.Set("x-user-token", token)
 	}
 	res, err := l.http.Do(req)
 	if err != nil {
@@ -136,6 +149,14 @@ func lxError(status int, body []byte) error {
 	}
 	if message == "" {
 		message = fmt.Sprintf("LX server HTTP %d", status)
+	}
+	// Never surface lxserver's raw English auth error to the page.
+	if strings.EqualFold(message, "Unauthorized") || strings.EqualFold(message, "Forbidden") ||
+		((status == http.StatusUnauthorized || status == http.StatusForbidden) && strings.HasPrefix(message, "LX server HTTP")) {
+		if status != http.StatusUnauthorized && status != http.StatusForbidden {
+			status = http.StatusUnauthorized
+		}
+		message = "洛雪登录已失效，请退出后重新登录。"
 	}
 	return &lxRequestError{Status: status, Message: message}
 }
@@ -208,7 +229,17 @@ func (l *lxClient) getList(ctx context.Context, path string, query url.Values) (
 }
 
 func (l *lxClient) artistSongs(ctx context.Context, id, source string) ([]json.RawMessage, error) {
-	list, _, err := l.getList(ctx, "/api/music/artistSongs", url.Values{"id": {id}, "source": {source}, "order": {"hot"}})
+	return l.artistSongsPage(ctx, id, source, 1, 100)
+}
+
+// artistSongsPage passes page/limit for lxserver builds that honour them;
+// builds that loop internally ignore them and return the same first page,
+// which callers dedupe.
+func (l *lxClient) artistSongsPage(ctx context.Context, id, source string, page, limit int) ([]json.RawMessage, error) {
+	list, _, err := l.getList(ctx, "/api/music/artistSongs", url.Values{
+		"id": {id}, "source": {source}, "order": {"hot"},
+		"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(limit)},
+	})
 	return list, err
 }
 
@@ -263,9 +294,23 @@ func (l *lxClient) resolve(ctx context.Context, songInfo json.RawMessage, qualit
 	if err != nil {
 		return "", err
 	}
-	status, reply, err := l.do(ctx, http.MethodPost, "/api/music/url", nil, json.RawMessage(body), "")
+	username, token := "", ""
+	if u, ok := userFromCtx(ctx); ok && !u.Admin {
+		username, token = u.Name, u.LXToken
+	}
+	status, reply, err := l.doAs(ctx, http.MethodPost, "/api/music/url", nil, json.RawMessage(body), "", username, token)
 	if err != nil {
 		return "", err
+	}
+	// A named user with an expired lxserver token (e.g. lxserver restarted
+	// and dropped its in-memory sessions) gets 401 even though the public
+	// sources need no identity. Retry once anonymously so playback keeps
+	// working through public sources instead of failing with Unauthorized.
+	if (status == http.StatusUnauthorized || status == http.StatusForbidden) && username != "" && token != "" {
+		status, reply, err = l.doAs(ctx, http.MethodPost, "/api/music/url", nil, json.RawMessage(body), "", "", "")
+		if err != nil {
+			return "", err
+		}
 	}
 	if status != http.StatusOK {
 		return "", lxError(status, reply)
@@ -322,8 +367,13 @@ func (l *lxClient) lyric(ctx context.Context, song json.RawMessage) (map[string]
 	return result, nil
 }
 
-func (l *lxClient) sources(ctx context.Context, password string) ([]lxSource, error) {
-	status, body, err := l.do(ctx, http.MethodGet, "/api/custom-source/list", url.Values{"username": {"open"}}, nil, password)
+// Source management always uses the Luoxue admin/public scope
+// (username=default, stored as owner=open), verified by admin password.
+const sourceScope = "default"
+const expectedSourceOwner = "open"
+
+func (l *lxClient) sources(ctx context.Context, u userIdentity, password string) ([]lxSource, error) {
+	status, body, err := l.doAs(ctx, http.MethodGet, "/api/custom-source/list", url.Values{"username": {sourceScope}}, nil, password, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -341,32 +391,38 @@ func (l *lxClient) sources(ctx context.Context, password string) ([]lxSource, er
 		Status    string   `json:"status"`
 		Error     string   `json:"error"`
 		RequireVM bool     `json:"requireUnsafe"`
+		Owner     string   `json:"owner"`
+		IsPublic  bool     `json:"isPublic"`
 	}
 	if json.Unmarshal(body, &raw) != nil {
 		return nil, errors.New("LX source list is not valid JSON")
 	}
 	sources := make([]lxSource, 0, len(raw))
 	for _, item := range raw {
+		if item.Owner != expectedSourceOwner && !item.IsPublic {
+			continue
+		}
 		sources = append(sources, lxSource{
 			ID: item.ID, Name: item.Name, Version: item.Version, Author: item.Author,
 			Description: item.Desc, Enabled: item.Enabled, Supported: item.Supported,
 			Status: item.Status, Error: item.Error, RequireUnsafe: item.RequireVM,
+			Owner: item.Owner, IsPublic: item.IsPublic,
 		})
 	}
 	return sources, nil
 }
 
-func (l *lxClient) importSource(ctx context.Context, password string, script, filename, scriptURL string, unsafe bool) (lxImportResult, error) {
+func (l *lxClient) importSource(ctx context.Context, u userIdentity, password string, script, filename, scriptURL string, unsafe bool) (lxImportResult, error) {
 	var path string
 	var body any
 	if strings.TrimSpace(script) != "" {
 		path = "/api/custom-source/upload"
-		body = map[string]any{"filename": filename, "content": script, "username": "open", "allowUnsafeVM": unsafe}
+		body = map[string]any{"filename": filename, "content": script, "type": "file", "username": sourceScope, "allowUnsafeVM": unsafe}
 	} else {
 		path = "/api/custom-source/import"
-		body = map[string]any{"url": scriptURL, "username": "open", "allowUnsafeVM": unsafe}
+		body = map[string]any{"url": scriptURL, "username": sourceScope, "allowUnsafeVM": unsafe}
 	}
-	status, reply, err := l.do(ctx, http.MethodPost, path, nil, body, password)
+	status, reply, err := l.doAs(ctx, http.MethodPost, path, nil, body, password, "", "")
 	if err != nil {
 		return lxImportResult{}, err
 	}
@@ -399,9 +455,9 @@ func (l *lxClient) importSource(ctx context.Context, password string, script, fi
 	return result, nil
 }
 
-func (l *lxClient) toggleSource(ctx context.Context, password, id string, enabled bool, unsafe bool) error {
-	body := map[string]any{"id": id, "enabled": enabled, "username": "open", "allowUnsafeVM": unsafe}
-	status, reply, err := l.do(ctx, http.MethodPost, "/api/custom-source/toggle", nil, body, password)
+func (l *lxClient) toggleSource(ctx context.Context, u userIdentity, password, id string, enabled bool, unsafe bool) error {
+	body := map[string]any{"sourceId": id, "enabled": enabled, "username": sourceScope, "allowUnsafeVM": unsafe}
+	status, reply, err := l.doAs(ctx, http.MethodPost, "/api/custom-source/toggle", nil, body, password, "", "")
 	if err != nil {
 		return err
 	}

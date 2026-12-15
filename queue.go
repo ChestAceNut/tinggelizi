@@ -152,6 +152,9 @@ func (s *browserSession) enqueuePendingLocked(item queueItem) {
 		// the watcher dispatch the newly added pending song.
 		s.speakerQueueFinished = false
 	}
+	if len(s.speakerQueue) >= 1000 {
+		return
+	}
 	s.speakerQueue = append(s.speakerQueue, item)
 }
 
@@ -179,9 +182,47 @@ func (s *browserSession) attachSpeakerQueue(status *playback) bool {
 	if status == nil {
 		return false
 	}
+	dispatchAge := time.Since(s.speakerDispatchAt)
+	recentDispatch := !s.speakerDispatchAt.IsZero() && dispatchAge >= 0 && dispatchAge < 20*time.Second
 	stale := status.AudioID != "" && s.speakerAudioID != "" &&
-		status.AudioID != s.speakerAudioID && !s.speakerDispatchAt.IsZero() &&
-		time.Since(s.speakerDispatchAt) < 20*time.Second
+		status.AudioID != s.speakerAudioID && recentDispatch
+	// A dispatched song always starts at zero. Some firmware updates
+	// audio_id/title first but keeps reporting the previous song's
+	// position/duration for a few polls; that mixed sample made the
+	// second song appear to start near the end of the first. Normalize
+	// both the wholly stale and mixed samples to the dispatched item
+	// until the reported position is plausible for its age.
+	if recentDispatch && !s.speakerQueueStopped && !s.speakerQueueFinished &&
+		s.speakerIndex >= 0 && s.speakerIndex < len(s.speakerQueue) {
+		expected := s.speakerQueue[s.speakerIndex]
+		seekAge := time.Since(s.speakerSeekAt)
+		seekConfirmed := !s.speakerSeekAt.IsZero() && seekAge >= 0 && seekAge < 20*time.Second &&
+			status.Position >= s.speakerSeekPos-3500 && status.Position <= s.speakerSeekPos+seekAge.Milliseconds()+3500
+		mixed := expected.AudioID != "" && status.AudioID == expected.AudioID && !seekConfirmed &&
+			status.Position > dispatchAge.Milliseconds()+5000 && status.Position > 15000
+		if stale || mixed {
+			stale = true
+			status.AudioID = expected.AudioID
+			status.Name, status.Artist, status.Album, status.Cover = expected.Name, expected.Artist, expected.Album, expected.Cover
+			status.Title = expected.Title
+			if status.Title == "" {
+				status.Title = status.Name
+				if status.Artist != "" {
+					status.Title += " - " + status.Artist
+				}
+			}
+			status.LyricID = expected.SongID
+			status.Position = dispatchAge.Milliseconds()
+			if expected.Duration > 0 {
+				status.Duration = expected.Duration
+			} else if mixed {
+				status.Duration = 0
+			}
+			if status.Status == 0 {
+				status.Status = 1
+			}
+		}
+	}
 	if status.AudioID != "" && !s.speakerQueueStopped && !stale {
 		for index, item := range s.speakerQueue {
 			if item.AudioID == status.AudioID {
@@ -238,7 +279,11 @@ func (a *app) resolveQueueItemBackground(s *browserSession, item queueItem) {
 				q.Status = "resolving"
 			}
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		bg := context.Background()
+		if u, ok := a.lxIdentityForOwner(s.owner); ok {
+			bg = withUser(bg, u)
+		}
+		ctx, cancel := context.WithTimeout(bg, 90*time.Second)
 		defer cancel()
 		entry := songEntry{song: lxSong{ID: item.SongID, Name: item.Name, Singer: item.Artist, Album: item.Album}, raw: item.Raw, duration: item.Duration}
 		quality := item.Quality
@@ -360,6 +405,23 @@ func (t *advanceTracker) observe(status *playback, fallbackDuration int64) bool 
 	return false
 }
 
+// shuffleQueueTarget picks any song in the full queue except current.
+// Shuffle must never shrink the pool to songs after current: jumping to
+// #100 of 300 previously hid the first 99 and excluded them forever.
+func shuffleQueueTarget(index, queueLen int, pick func(int) int) int {
+	if queueLen <= 1 || pick == nil {
+		return -1
+	}
+	if index < 0 || index >= queueLen {
+		return pick(queueLen)
+	}
+	target := pick(queueLen - 1)
+	if target >= index {
+		target++
+	}
+	return target
+}
+
 // nextQueueTarget picks the item to advance to, honouring 听个栗子's
 // desired loop mode (official values: 0 single, 1 list, 2 order,
 // 3 shuffle). -1 means stop. Sequential/order mode never wraps: at the
@@ -371,25 +433,17 @@ func nextQueueTarget(index, queueLen, loopType int, pick func(int) int) int {
 	if !validLoopType(loopType) {
 		loopType = loopOrder
 	}
+	if loopType == loopShuffle {
+		return shuffleQueueTarget(index, queueLen, pick)
+	}
 	if index < 0 {
 		return 0 // external song ended; pending starts at the head
 	}
 	if index+1 < queueLen {
-		if loopType == loopShuffle && queueLen-index-1 > 1 && pick != nil {
-			return index + 1 + pick(queueLen-index-1)
-		}
 		return index + 1
 	}
-	// At the last item.
 	if loopType == loopList && queueLen > 1 {
 		return 0
-	}
-	if loopType == loopShuffle && queueLen > 1 && pick != nil {
-		target := pick(queueLen - 1)
-		if target >= index {
-			target++
-		}
-		return target
 	}
 	return -1
 }
@@ -410,11 +464,11 @@ func manualQueueTarget(index, queueLen, loopType, direction int, pick func(int) 
 		}
 		return -1
 	}
+	if loopType == loopShuffle {
+		return shuffleQueueTarget(index, queueLen, pick)
+	}
 	if direction > 0 {
 		if index+1 < queueLen {
-			if loopType == loopShuffle && queueLen-index-1 > 1 && pick != nil {
-				return index + 1 + pick(queueLen-index-1)
-			}
 			return index + 1
 		}
 		switch loopType {
@@ -424,14 +478,6 @@ func manualQueueTarget(index, queueLen, loopType, direction int, pick func(int) 
 			}
 		case loopSingle:
 			return index
-		case loopShuffle:
-			if queueLen > 1 && pick != nil {
-				target := pick(queueLen - 1)
-				if target >= index {
-					target++
-				}
-				return target
-			}
 		}
 		return -1
 	}
@@ -445,10 +491,6 @@ func manualQueueTarget(index, queueLen, loopType, direction int, pick func(int) 
 		}
 	case loopSingle:
 		return index
-	case loopShuffle:
-		if queueLen > 1 && pick != nil {
-			return 1 + pick(queueLen-1)
-		}
 	}
 	return -1
 }
@@ -466,7 +508,11 @@ func (a *app) startQueueWatcherLocked(s *browserSession) {
 	if s.watchCancel != nil || s.auth == nil || s.state.Selected == "" || len(s.speakerQueue) == 0 {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	bg := context.Background()
+	if u, ok := a.lxIdentityForOwner(s.owner); ok {
+		bg = withUser(bg, u)
+	}
+	ctx, cancel := context.WithCancel(bg)
 	s.watchGeneration++
 	generation := s.watchGeneration
 	s.watchCancel = cancel
@@ -643,7 +689,8 @@ func (a *app) queueWatchLoop(ctx context.Context, s *browserSession, auth *autho
 // fail to resolve (marked failed in the playlist) and reporting via
 // queueMessage. Returns true when a song was dispatched.
 func (a *app) advanceSpeakerQueue(ctx context.Context, s *browserSession, auth *authorization, device string, target, loopType int) bool {
-	for attempts := 0; attempts < 20 && target >= 0; attempts++ {
+	tried := map[string]bool{}
+	for target >= 0 {
 		s.mu.Lock()
 		if ctx.Err() != nil || s.auth != auth || s.state.Selected != device || target >= len(s.speakerQueue) {
 			s.mu.Unlock()
@@ -654,6 +701,10 @@ func (a *app) advanceSpeakerQueue(ctx context.Context, s *browserSession, auth *
 		}
 		item := s.speakerQueue[target]
 		s.mu.Unlock()
+		if tried[item.QueueID] {
+			return false // every remaining song failed; do not cycle
+		}
+		tried[item.QueueID] = true
 		if item.URL == "" {
 			entry := songEntry{song: lxSong{ID: item.SongID, Name: item.Name, Singer: item.Artist, Album: item.Album}, raw: item.Raw, duration: item.Duration}
 			quality := item.Quality
@@ -678,9 +729,20 @@ func (a *app) advanceSpeakerQueue(ctx context.Context, s *browserSession, auth *
 				queueLen := len(s.speakerQueue)
 				s.mu.Unlock()
 				if loopType == loopShuffle {
-					// Skip in queue order; do not wrap back to songs
-					// already tried in this advance.
-					target = nextQueueTarget(target, queueLen, loopOrder, nil)
+					// Pick another untried song from the full queue.
+					s.mu.Lock()
+					var pool []int
+					for i, q := range s.speakerQueue {
+						if !tried[q.QueueID] {
+							pool = append(pool, i)
+						}
+					}
+					s.mu.Unlock()
+					if len(pool) == 0 {
+						target = -1
+					} else {
+						target = pool[int(time.Now().UnixNano()%int64(len(pool)))]
+					}
 				} else {
 					target = nextQueueTarget(target, queueLen, loopType, nil)
 				}

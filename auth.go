@@ -33,17 +33,26 @@ const userCookie = "tinggelizi_user"
 type userIdentity struct {
 	Name  string `json:"name"`
 	Admin bool   `json:"admin"`
+	// LXToken is the lxserver user session token from login; it lets this
+	// user manage their own custom sources and resolve through them.
+	// Server-side only: never serialized to the browser.
+	LXToken string `json:"-"`
 }
 type userSession struct {
 	user     userIdentity
 	expires  time.Time
 	remember bool
+	// checkedAt is the last lxserver revalidation attempt (login counts);
+	// strikes counts consecutive definitive token rejections.
+	checkedAt time.Time
+	strikes   int
 }
 
 // Persisted form of a remembered session. The map key is SHA-256(token);
 // the raw token only ever lives in the browser's HttpOnly cookie.
 type persistedUserSession struct {
 	User     userIdentity `json:"user"`
+	LXToken  string       `json:"lxToken,omitempty"`
 	Expires  int64        `json:"expires"`
 	Remember bool         `json:"remember"`
 }
@@ -52,6 +61,11 @@ const (
 	rememberSessionTTL = 30 * 24 * time.Hour
 	shortSessionTTL    = 12 * time.Hour
 )
+
+// Sessions are revalidated against lxserver at most this often, in the
+// background, so a deleted/disabled account or a password change logs
+// the user out here too without a lxserver round trip per request.
+var sessionRevalidateInterval = time.Minute
 
 func sessionTokenHash(token string) string {
 	sum := sha256.Sum256([]byte(token))
@@ -98,7 +112,9 @@ func (a *app) ensureUserSessionsLocked() {
 		exp := time.Unix(s.Expires, 0)
 		if s.Remember && s.User.Name != "" && now.Before(exp) {
 			if _, exists := a.userSessions[hash]; !exists {
-				a.userSessions[hash] = userSession{user: s.User, expires: exp, remember: true}
+				u := s.User
+				u.LXToken = s.LXToken
+				a.userSessions[hash] = userSession{user: u, expires: exp, remember: true}
 			}
 		}
 	}
@@ -115,7 +131,7 @@ func (a *app) saveUserSessionsLocked() {
 	now := time.Now()
 	for hash, s := range a.userSessions {
 		if s.remember && now.Before(s.expires) {
-			saved[hash] = persistedUserSession{User: s.user, Expires: s.expires.Unix(), Remember: true}
+			saved[hash] = persistedUserSession{User: s.user, LXToken: s.user.LXToken, Expires: s.expires.Unix(), Remember: true}
 		}
 	}
 	if len(saved) == 0 {
@@ -303,12 +319,12 @@ func (a *app) canAccess(u userIdentity, deviceID string) bool {
 	if deviceID == "" {
 		return false
 	}
-	if u.Admin {
-		return true
-	}
 	b, ok := a.bindings().get(deviceID)
 	if !ok {
 		return false
+	}
+	if u.Admin {
+		return true
 	}
 	if b.Owner == u.Name {
 		return true
@@ -338,7 +354,130 @@ func (a *app) currentUser(r *http.Request) (userIdentity, bool) {
 		}
 		return userIdentity{}, false
 	}
+	if time.Since(s.checkedAt) >= sessionRevalidateInterval {
+		// Stamp before unlocking so parallel requests don't stampede
+		// lxserver; the check itself runs off the request path.
+		s.checkedAt = time.Now()
+		a.userSessions[hash] = s
+		go a.revalidateUserSession(hash, s.user)
+	}
 	return s.user, true
+}
+
+// revalidateUserSession asks lxserver whether this account still exists
+// and is still usable. Only a definitive answer revokes the session:
+// lxserver unreachable, a 5xx, or a garbled reply keeps the user logged
+// in and the next interval retries.
+func (a *app) revalidateUserSession(hash string, user userIdentity) {
+	client := a.lxClient()
+	if client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	invalid, strike := a.lxAccountInvalid(ctx, client, user)
+	if !invalid && !strike {
+		a.authMu.Lock()
+		if s, ok := a.userSessions[hash]; ok && s.strikes != 0 {
+			s.strikes = 0
+			a.userSessions[hash] = s
+		}
+		a.authMu.Unlock()
+		return
+	}
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	a.ensureUserSessionsLocked()
+	if strike && !invalid {
+		// A rejected lx token can also mean lxserver restarted (its
+		// sessions are in-memory). Require a second rejection one
+		// interval later before logging the user out.
+		if s, ok := a.userSessions[hash]; ok {
+			s.strikes++
+			if s.strikes < 2 {
+				a.userSessions[hash] = s
+				return
+			}
+		} else {
+			return
+		}
+	}
+	// Revoke every session of this account, remembered ones included,
+	// and leave a tombstone so the browser gets a clear notice.
+	if a.revokedSessions == nil {
+		a.revokedSessions = map[string]time.Time{}
+	}
+	now := time.Now()
+	for h, s := range a.userSessions {
+		if s.user.Name == user.Name && s.user.Admin == user.Admin {
+			delete(a.userSessions, h)
+			a.revokedSessions[h] = now.Add(time.Hour)
+		}
+	}
+	for h, exp := range a.revokedSessions {
+		if now.After(exp) {
+			delete(a.revokedSessions, h)
+		}
+	}
+	a.saveUserSessionsLocked()
+	log.Printf("洛雪账号 %s 已失效，自动下线", user.Name)
+}
+
+// lxAccountInvalid reports (invalid, strike): invalid is definitive
+// (account deleted/disabled, admin password changed); strike is a
+// rejected user token (deleted, password changed, or lxserver restart).
+// Anything inconclusive returns (false, false).
+func (a *app) lxAccountInvalid(ctx context.Context, client *lxClient, user userIdentity) (bool, bool) {
+	if user.Admin {
+		password := a.lxAdminPassword()
+		if password == "" {
+			return false, false
+		}
+		_, ok, err := validateLXLogin(ctx, client, "admin", password)
+		return err == nil && !ok, false
+	}
+	// With the admin password saved, the user list is definitive for
+	// deleted/disabled. Without it, fall through to the token check.
+	if password := a.lxAdminPassword(); password != "" {
+		status, body, err := client.do(ctx, http.MethodGet, "/api/users", nil, nil, password)
+		if err == nil && status == 200 {
+			var users []struct {
+				Name     string `json:"name"`
+				Disabled bool   `json:"disabled"`
+			}
+			if json.Unmarshal(body, &users) == nil {
+				for _, u := range users {
+					if u.Name == user.Name {
+						if u.Disabled {
+							return true, false
+						}
+						goto token
+					}
+				}
+				return true, false // deleted in lxserver
+			}
+		}
+		// Inconclusive list (stale admin password, 5xx): token decides.
+	}
+token:
+	if user.LXToken == "" {
+		return false, false
+	}
+	status, body, err := client.doAs(ctx, http.MethodGet, "/api/user/auth/verify", nil, nil, "", user.Name, user.LXToken)
+	if err != nil || status != 200 {
+		return false, false
+	}
+	var res struct {
+		Valid    bool   `json:"valid"`
+		Username string `json:"username"`
+	}
+	if json.Unmarshal(body, &res) != nil {
+		return false, false
+	}
+	if res.Valid && res.Username == user.Name {
+		return false, false
+	}
+	return false, true
 }
 
 func (a *app) requireUser(w http.ResponseWriter, r *http.Request) (userIdentity, bool) {
@@ -425,7 +564,46 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-func (a *app) loginRateLimited(key string) bool {
+func (a *app) loginRateLimited(key string) bool { return a.rateLimited(key, 10) }
+func (a *app) rateLimited(key string, limit int) bool {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	if a.loginAttempts == nil {
+		a.loginAttempts = map[string][]time.Time{}
+	}
+	now := time.Now()
+	if len(a.loginAttempts) > 4096 {
+		for k, ts := range a.loginAttempts {
+			fresh := false
+			for _, t := range ts {
+				if now.Sub(t) < 5*time.Minute {
+					fresh = true
+				}
+			}
+			if !fresh {
+				delete(a.loginAttempts, k)
+			}
+		}
+	}
+	kept := a.loginAttempts[key][:0]
+	for _, t := range a.loginAttempts[key] {
+		if now.Sub(t) < 5*time.Minute {
+			kept = append(kept, t)
+		}
+	}
+	a.loginAttempts[key] = kept
+	return len(kept) >= limit
+}
+func (a *app) loginFailed(key string) {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	if a.loginAttempts == nil {
+		a.loginAttempts = map[string][]time.Time{}
+	}
+	a.loginAttempts[key] = append(a.loginAttempts[key], time.Now())
+}
+
+func (a *app) rateAllowed(key string, limit int) bool {
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
 	if a.loginAttempts == nil {
@@ -438,16 +616,12 @@ func (a *app) loginRateLimited(key string) bool {
 			kept = append(kept, t)
 		}
 	}
-	a.loginAttempts[key] = kept
-	return len(kept) >= 10
-}
-func (a *app) loginFailed(key string) {
-	a.authMu.Lock()
-	defer a.authMu.Unlock()
-	if a.loginAttempts == nil {
-		a.loginAttempts = map[string][]time.Time{}
+	if len(kept) >= limit {
+		a.loginAttempts[key] = kept
+		return false
 	}
-	a.loginAttempts[key] = append(a.loginAttempts[key], time.Now())
+	a.loginAttempts[key] = append(kept, now)
+	return true
 }
 
 func (a *app) authLogin(w http.ResponseWriter, r *http.Request) {
@@ -503,7 +677,7 @@ func (a *app) createUserSession(w http.ResponseWriter, r *http.Request, user use
 	expires := time.Now().Add(ttl)
 	a.authMu.Lock()
 	a.ensureUserSessionsLocked()
-	a.userSessions[sessionTokenHash(token)] = userSession{user: user, expires: expires, remember: remember}
+	a.userSessions[sessionTokenHash(token)] = userSession{user: user, expires: expires, remember: remember, checkedAt: time.Now()}
 	if remember {
 		a.saveUserSessionsLocked()
 	}
@@ -532,6 +706,16 @@ func (a *app) authLogout(w http.ResponseWriter, r *http.Request) {
 func (a *app) authMe(w http.ResponseWriter, r *http.Request) {
 	u, ok := a.currentUser(r)
 	if !ok {
+		if c, err := r.Cookie(userCookie); err == nil && c.Value != "" {
+			a.authMu.Lock()
+			exp, revoked := a.revokedSessions[sessionTokenHash(c.Value)]
+			a.authMu.Unlock()
+			if revoked && time.Now().Before(exp) {
+				http.SetCookie(w, &http.Cookie{Name: userCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureRequest(r)})
+				writeJSON(w, 401, map[string]any{"message": "洛雪账号已失效，已自动下线，请重新登录。", "revoked": true})
+				return
+			}
+		}
 		rejected(w, 401, "未登录。")
 		return
 	}
@@ -628,6 +812,14 @@ func (a *app) revokeOtherUserSessions(currentToken string, user userIdentity) {
 // need that password only as the lxserver admin API credential; when it is
 // not saved yet the client is asked for it once (needsAdminPassword) and it
 // is validated and remembered server-side, exactly like the sharing picker.
+func (a *app) revokeAllUserSessions() {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	a.ensureUserSessionsLocked()
+	a.userSessions = map[string]userSession{}
+	a.saveUserSessionsLocked()
+}
+
 func (a *app) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	user, ok := a.requireUser(w, r)
 	if !ok {
@@ -903,13 +1095,44 @@ func (a *app) knownDevices() []speaker {
 	return out
 }
 
+func (a *app) revokeSpeakerRuntime(deviceID string) {
+	a.mu.Lock()
+	sessions := make([]*browserSession, 0, len(a.sessions))
+	for _, s := range a.sessions {
+		sessions = append(sessions, s)
+	}
+	for name, id := range a.selectedByUser {
+		if id == deviceID && !a.canAccess(userIdentity{Name: name}, deviceID) {
+			delete(a.selectedByUser, name)
+		}
+	}
+	a.mu.Unlock()
+	for _, s := range sessions {
+		if !s.mu.TryLock() {
+			continue
+		}
+		if s.state.Selected == deviceID {
+			s.stopQueueWatcher()
+			s.stopVoiceLoop()
+			s.speakerQueue, s.speakerIndex, s.speakerAudioID = nil, -1, ""
+			s.speakerQueueStopped, s.speakerQueueFinished = false, false
+			s.selectionGeneration++
+		}
+		s.mu.Unlock()
+	}
+}
+
 func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 	u, ok := a.requireUser(w, r)
 	if !ok {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, 200, map[string]any{"devices": a.visibleDevices(u, a.sessionForUser(r.Context(), u).snapshotFor(a, u).Devices), "user": u})
+		s := a.sessionForUser(r.Context(), u)
+		s.mu.Lock()
+		devices := s.snapshotFor(a, u).Devices
+		s.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"devices": devices, "user": u})
 		return
 	}
 	var input struct {
@@ -949,6 +1172,31 @@ func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 		}
 		sort.Strings(out)
 		return out
+	}
+	if input.Action == "share" || input.Action == "transfer" || (input.Action == "bind" && u.Admin && input.To != "") {
+		names, err := a.lxUserNames(r.Context())
+		if err != nil {
+			rejected(w, 409, "无法验证洛雪用户列表。")
+			return
+		}
+		valid := map[string]bool{}
+		for _, n := range names {
+			valid[n] = true
+		}
+		targets := input.Users
+		if input.Action != "share" {
+			targets = []string{strings.TrimSpace(input.To)}
+		}
+		for _, n := range targets {
+			if !valid[strings.TrimSpace(n)] {
+				rejected(w, 400, "目标用户不存在。")
+				return
+			}
+		}
+		if len(input.Users) > 100 {
+			rejected(w, 400, "共享用户太多。")
+			return
+		}
 	}
 	switch input.Action {
 	case "bind": // claim a speaker from your own MiHome account
@@ -1012,7 +1260,12 @@ func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 			rejected(w, 500, "保存绑定失败。")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "devices": a.visibleDevices(u, a.knownDevices())})
+		a.revokeSpeakerRuntime(input.DeviceID)
+		s := a.sessionForUser(r.Context(), u)
+		s.mu.Lock()
+		devices := s.snapshotFor(a, u).Devices
+		s.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true, "devices": devices})
 		return
 	default:
 		rejected(w, 400, "未知绑定操作。")
@@ -1022,7 +1275,44 @@ func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 		rejected(w, 500, "保存绑定失败。")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "devices": a.visibleDevices(u, a.knownDevices())})
+	if input.Action != "bind" {
+		a.revokeSpeakerRuntime(input.DeviceID)
+	}
+	s := a.sessionForUser(r.Context(), u)
+	s.mu.Lock()
+	devices := s.snapshotFor(a, u).Devices
+	s.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": true, "devices": devices})
 }
 
 var _ = url.Values{}
+
+type userCtxKey struct{}
+
+// withUser carries the logged-in identity (incl. lx token) into background
+// work so source resolution uses that user's own custom sources.
+func withUser(ctx context.Context, u userIdentity) context.Context {
+	return context.WithValue(ctx, userCtxKey{}, u)
+}
+func userFromCtx(ctx context.Context) (userIdentity, bool) {
+	u, ok := ctx.Value(userCtxKey{}).(userIdentity)
+	return u, ok && u.Name != ""
+}
+
+// lxIdentityForOwner finds a live session identity for background work
+// (queue watcher / voice) that only knows the speaker owner username.
+func (a *app) lxIdentityForOwner(owner string) (userIdentity, bool) {
+	if owner == "" {
+		return userIdentity{}, false
+	}
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	a.ensureUserSessionsLocked()
+	now := time.Now()
+	for _, s := range a.userSessions {
+		if s.user.Name == owner && now.Before(s.expires) {
+			return s.user, true
+		}
+	}
+	return userIdentity{Name: owner}, true
+}

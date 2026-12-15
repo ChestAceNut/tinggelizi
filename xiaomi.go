@@ -1360,6 +1360,11 @@ func (x xiaomi) control(ctx context.Context, auth *authorization, device, action
 		}
 		_, err := x.ubus(ctx, auth, device, "mediaplayer", "player_set_positon", map[string]any{"position": value, "media": "app_android"},
 			url.Values{"timestamp": {strconv.FormatInt(time.Now().UnixMilli(), 10)}})
+		if err != nil && !errors.Is(err, errExpired) {
+			// Some firmware only honours the iOS media tag for seek.
+			_, err = x.ubus(ctx, auth, device, "mediaplayer", "player_set_positon", map[string]any{"position": value, "media": "app_ios"},
+				url.Values{"timestamp": {strconv.FormatInt(time.Now().UnixMilli(), 10)}})
+		}
 		return err
 	case "volume":
 		if value < 0 {

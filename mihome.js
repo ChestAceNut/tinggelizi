@@ -102,7 +102,20 @@
   let voiceChanging = false;
   let account = { stage: 'signed_out', devices: [] };
   let me = null;
-  fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(d => { me = d?.user || null; window.dispatchEvent(new CustomEvent('tinggelizi-auth', { detail: me })); paint(); }).catch(() => {});
+  const loadMe = () => fetch('/api/auth/me').then(async r => {
+    const d = await r.json().catch(() => null);
+    if (!r.ok && d?.revoked) {
+      try { sessionStorage.setItem('tinggelizi-revoked', d.message || '洛雪账号已失效，已自动下线，请重新登录。'); } catch {}
+      location.reload();
+      return;
+    }
+    me = r.ok ? (d?.user || null) : null;
+    window.dispatchEvent(new CustomEvent('tinggelizi-auth', { detail: me })); paint();
+  }).catch(() => {});
+  loadMe();
+  // The server revalidates the lxserver account in the background;
+  // polling identity here surfaces an auto-logout without a refresh.
+  setInterval(loadMe, 30000);
   const accountChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tinggelizi-account') : null;
   let actionInFlight = false;
   let reading = false;
@@ -116,6 +129,8 @@
   let playback = null;
   let polling = false;
   let volumeLevel = 30;
+  let volumePendingUntil = 0;
+  const clampVolume = (v) => Math.max(0, Math.min(100, Number(v) || 0));
   let lastTitle = '';
   let stateLoaded = false;
   let routedStep = '';
@@ -132,6 +147,7 @@
     const devices = account.devices || [];
     const accessible = devices.some(d => d.accessible || (d.owner && (me.admin || d.owner === me.name || (d.sharedWith || []).includes(me.name))));
     if (accessible) return 'done';
+    if (account.syncing) return '';
     if (account.stage !== 'connected') return 'scan';
     return 'bind';
   }
@@ -225,7 +241,7 @@
   function selectedDevice() { return (account.devices || []).find(d => d.id === account.selected) || null; }
   function paintControl() {
     voice.checked = voiceChanging ? voice.checked : account.voice !== false;
-    $('mi-voice-note').textContent = account.voiceMessage || (account.voiceRunning ? '运行中' : account.voice === false ? '已关闭' : '待音箱');
+    $('mi-voice-note').textContent = (!stateLoaded || account.syncing) ? '加载中…' : account.voiceMessage || (account.voiceRunning ? '运行中' : account.voice === false ? '已关闭' : '待音箱');
     const selected = Boolean(account.selected);
     controlCard.hidden = !selected;
     if (!selected) return;
@@ -243,7 +259,7 @@
     miSeek.style.setProperty('--fill', `${duration > 0 ? 100 * position / duration : 0}%`);
     if (status && Number.isFinite(status.queueLoopType)) miLoop.value = String(status.queueLoopType);
     else if (status && Number.isFinite(status.loopType)) miLoop.value = String(status.loopType);
-    if (status && Number.isFinite(status.volume)) volumeLevel = status.volume;
+    if (status && Number.isFinite(status.volume) && Date.now() > volumePendingUntil) volumeLevel = clampVolume(status.volume);
     miVolume.value = volumeLevel;
     paintVolumeValue();
     if (status?.title) lastTitle = status.title;
@@ -272,13 +288,13 @@
     const showQR = waiting || reauthorizing;
     const devices = account.devices || [];
     chip.dataset.stage = reauthorizing ? 'reauthorizing' : account.stage;
-    chip.textContent = reauthorizing ? '更新授权中' : { signed_out: '未登录', waiting: '等待扫码', connected: '已登录', expired: '已失效', error: '未完成' }[account.stage];
+    chip.textContent = !stateLoaded || (account.syncing && !devices.length) ? '加载中' : reauthorizing ? '更新授权中' : { signed_out: '未登录', waiting: '等待扫码', connected: '已登录', expired: '已失效', error: '未完成' }[account.stage];
     $('mi-qr').hidden = !showQR;
-    const src = `/api/mihome/qr?v=${account.expires}`;
+    const src = `/api/mihome/qr?v=${encodeURIComponent(account.expires || '')}`;
     if (showQR && qr.getAttribute('src') !== src) qr.setAttribute('src', src);
     if (!showQR) qr.removeAttribute('src');
     qr.alt = reauthorizing ? '更新米家授权二维码' : '米家登录二维码';
-    start.hidden = connected || waiting;
+    start.hidden = !stateLoaded || account.syncing || connected || waiting;
     logout.hidden = !connected && !waiting;
     logout.textContent = waiting ? '取消登录' : '退出米家';
     refresh.hidden = !connected;
@@ -287,7 +303,7 @@
     for (const button of [start, refresh, reauth, reauthCancel, logout]) button.disabled = actionInFlight;
     $('mi-count').textContent = devices.length ? `${devices.length} 台` : '';
     $('mi-empty').hidden = devices.length > 0;
-    $('mi-empty').textContent = account.message ? '设备同步失败' : '暂无音箱';
+    $('mi-empty').textContent = !stateLoaded || account.syncing ? '加载中…' : account.message ? '设备同步失败' : '暂无音箱';
     const focusedID = list.contains(document.activeElement) ? document.activeElement.dataset.deviceId : null;
     window.tinggeliziMarquee?.cleanup(list);
     list.replaceChildren(...devices.map((device) => {
@@ -447,7 +463,7 @@
       clearTimeout(sendVolume);
       playback = null; lastTitle = '';
     }
-    alert.textContent = next.message || '';
+    alert.textContent = next.syncing ? '' : next.message || '';
     paint();
     if (changed || stageChanged || authChanged) {
       window.dispatchEvent(new CustomEvent('mihome-playback', { detail: null }));
@@ -470,7 +486,7 @@
     if (status && !acceptSnapshot(status)) return;
     playback = status && typeof status === 'object' ? status : null;
     if (playback && Number.isFinite(playback.volume)) {
-      volumeLevel = playback.volume;
+      volumeLevel = clampVolume(playback.volume);
       window.dispatchEvent(new CustomEvent('speaker-volume', { detail: { value: volumeLevel, origin: 'status' } }));
     }
     if (playback?.title) lastTitle = playback.title;
@@ -594,7 +610,7 @@
       const next = await request('state');
       if (epoch === accountEpoch && !actionInFlight && !pendingPoll) { accept(next); schedule(); }
     } catch (error) {
-      if (epoch === accountEpoch && !actionInFlight && error.status !== 409) explain(error);
+      if (epoch === accountEpoch && !actionInFlight && error.status !== 409 && stateLoaded) explain(error);
     } finally {
       reading = false;
       if (stateRequested && !actionInFlight && !pendingPoll) readState();
@@ -602,7 +618,13 @@
   }
 
   accountChannel?.addEventListener('message', (event) => {
-    if (event.data?.type === 'account-changed') readState();
+    if (event.data?.type !== 'account-changed') return;
+    fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(d => {
+      me = d?.user || null;
+      window.dispatchEvent(new CustomEvent('tinggelizi-auth', { detail: me }));
+      paint();
+    }).catch(() => {});
+    readState();
   });
 
   voice.addEventListener('change', async () => {
@@ -619,7 +641,7 @@
   miToggle.addEventListener('click', () => performControl(playback?.status === 1 ? 'pause' : 'play'));
   $('mi-prev').addEventListener('click', () => performControl('prev'));
   $('mi-next').addEventListener('click', () => performControl('next'));
-  miLoop.addEventListener('change', () => performControl('loop', Number(miLoop.value)));
+  miLoop.addEventListener('change', () => { window.dispatchEvent(new CustomEvent('tinggelizi-loop-mode', { detail: Number(miLoop.value) })); performControl('loop', Number(miLoop.value)); });
   miSeek.addEventListener('input', () => {
     miElapsed.textContent = clock(miSeek.value);
     miSeek.style.setProperty('--fill', `${100 * Number(miSeek.value) / Math.max(1, Number(miSeek.max))}%`);
@@ -628,7 +650,8 @@
     if (!miSeek.disabled) performControl('seek', Math.round(Number(miSeek.value)));
   });
   miVolume.addEventListener('input', () => {
-    volumeLevel = Number(miVolume.value);
+    volumeLevel = clampVolume(miVolume.value);
+    volumePendingUntil = Date.now() + 1500;
     paintVolumeValue();
     window.dispatchEvent(new CustomEvent('speaker-volume', { detail: { value: volumeLevel, origin: 'device' } }));
     clearTimeout(sendVolume);
@@ -642,8 +665,8 @@
   window.addEventListener('speaker-volume', (event) => {
     const { value, origin } = event.detail || {};
     if (origin !== 'bottom' || !Number.isFinite(value)) return;
-    volumeLevel = value;
-    miVolume.value = value;
+    volumeLevel = clampVolume(value); volumePendingUntil = Date.now() + 1500;
+    miVolume.value = volumeLevel;
     paintVolumeValue();
   });
   window.addEventListener('mihome-open', () => { readState(); pollPlayback(); });

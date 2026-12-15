@@ -169,7 +169,13 @@ input[type="range"]:disabled { opacity:.4; cursor:default; }
 .np-close:hover,.np-output:hover { background:var(--soft); color:var(--ink); }
 .np-close .ico,.np-output .ico { width:20px; height:20px; }
 .np-artist { margin:6px 0 0; color:var(--muted); font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.np-controls { flex:none; width:min(640px,100%); margin:8px auto 0; }
+.np-controls { flex:none; width:min(780px,100%); margin:8px auto 0; }
+.np-controls .transport { flex-wrap:wrap; }
+.np-volume { display:flex; align-items:center; gap:6px; }
+.np-volume input { width:110px; }
+.np-vol-label { font-size:12px; color:var(--muted); white-space:nowrap; }
+body[data-view="now"] .queue-pop { bottom:calc(118px + env(safe-area-inset-bottom)); }
+@media(max-width:680px) { .np-controls .transport { gap:12px; } .np-volume input { width:92px; } .np-vol-label { display:none; } body[data-view="now"] .queue-pop { bottom:calc(128px + env(safe-area-inset-bottom)); } .np-queue-open { font-size:13px !important; } }
 .np-controls .transport { gap:26px; }
 .np-controls .transport .play { width:56px; height:56px; }
 .np-controls .transport .play .ico { width:22px; height:22px; }
@@ -217,8 +223,11 @@ body[data-view="now"] .player { bottom:0; }
 .queue-pop-head h2 { margin:0; font-size:15px; }
 .queue-pop-head button { color:var(--muted); font-size:13px; }
 .queue-pop-items { flex:1; overflow-y:auto; margin:0; padding:0 8px; list-style:none; }
-.queue-pop-items li { display:flex; align-items:center; gap:4px; }
-.queue-pop-items .queue-track { flex:1; display:flex; align-items:center; gap:10px; min-width:0; padding:7px 8px; border-radius:8px; text-align:left; }
+.queue-pop-items li { display:flex; align-items:center; gap:4px; height:58px; box-sizing:border-box; }
+.queue-pop-items li.queue-section { height:30px; align-items:flex-end; }
+.queue-pop-items li.queue-spacer { display:block; padding:0; }
+.queue-pop-items { overscroll-behavior:contain; scrollbar-gutter:stable; }
+.queue-pop-items .queue-track { flex:1; height:100%; box-sizing:border-box; display:flex; align-items:center; gap:10px; min-width:0; padding:7px 8px; border-radius:8px; text-align:left; }
 .queue-pop-items .queue-track:hover { background:var(--soft); }
 .queue-pop-items .queue-track[aria-current="true"] { background:var(--tint); color:var(--accent-dark); }
 .queue-remove { flex:none; width:28px; height:28px; border-radius:6px; color:#b0b1a6; font-size:14px; }
@@ -665,7 +674,7 @@ img,svg,video { max-width:100%; }
           </div>
         </section>
         <section class="mi-card" id="mi-account-card" aria-labelledby="mi-account-title">
-          <div class="section-head"><h2 id="mi-account-title">米家账号</h2><span class="mi-chip" id="mi-stage">未登录</span></div>
+          <div class="section-head"><h2 id="mi-account-title">米家账号</h2><span class="mi-chip" id="mi-stage">加载中</span></div>
           <div class="mi-actions">
             <button type="button" class="import" id="mi-start">获取登录二维码</button>
             <button type="button" class="import" id="mi-refresh" hidden>刷新设备</button>
@@ -677,7 +686,7 @@ img,svg,video { max-width:100%; }
         </section>
         <section class="mi-card" id="mi-devices-card" aria-labelledby="mi-devices-title">
           <div class="section-head"><h2 id="mi-devices-title">小爱音箱列表</h2><span class="hint" id="mi-count"></span></div>
-          <p class="mi-empty" id="mi-empty">暂无音箱</p>
+          <p class="mi-empty" id="mi-empty">加载中…</p>
           <ul class="mi-devices" id="mi-devices"></ul>
         </section>
         <section class="mi-card mi-span" id="mi-control" hidden aria-labelledby="mi-control-title">
@@ -721,11 +730,13 @@ img,svg,video { max-width:100%; }
             <span class="lx-status" id="lx-status" role="status"></span>
           </div>
           <p class="lx-alert" id="lx-search-alert" role="status"></p>
-          <div class="lx-detail" id="lx-detail" hidden></div>
           <div class="lx-results">
-            <div class="lx-result-head"><span>歌曲</span><div class="lx-result-actions"><button type="button" class="lx-act" id="lx-play-all" hidden>播放全部</button><span>操作</span></div></div>
-            <p class="lx-empty" id="lx-empty">暂无结果</p>
-            <ul class="lx-songs" id="lx-songs"></ul>
+            <div class="lx-scroll" id="lx-scroll">
+              <div class="lx-detail" id="lx-detail" hidden></div>
+              <div class="lx-result-head"><span>歌曲</span><div class="lx-result-actions"><button type="button" class="lx-act" id="lx-play-all" hidden>播放全部</button><span>操作</span></div></div>
+              <p class="lx-empty" id="lx-empty">暂无结果</p>
+              <ul class="lx-songs" id="lx-songs"></ul>
+            </div>
             <nav class="lx-pagination" id="lx-pagination" aria-label="搜索结果分页" hidden>
               <button type="button" class="lx-act" id="lx-prev">上一页</button><span id="lx-page">第 1 页</span><button type="button" class="lx-act" id="lx-next">下一页</button>
             </nav>
@@ -825,6 +836,8 @@ img,svg,video { max-width:100%; }
             <button class="icon-button play" type="button" id="np-play" aria-label="播放"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></button>
             <button class="icon-button" type="button" id="np-next" aria-label="下一首"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
             <button class="mode-button" type="button" id="np-mode" aria-label="切换播放模式"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><span data-mode-label>顺序播放</span></button>
+            <div class="np-volume"><span class="np-vol-label" id="np-vol-label">本机音量</span><button class="icon-button" id="np-mute" type="button" aria-label="静音" aria-pressed="false" title="静音"><svg class="ico" aria-hidden="true"><use href="#i-volume"/></svg></button><input id="np-volume" type="range" min="0" max="100" value="65" aria-label="音量"><span class="vol-value" id="np-volume-value">65%</span></div>
+            <button type="button" class="queue-open np-queue-open" id="np-queue-open" aria-haspopup="true" aria-expanded="false"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>播放列表<span class="queue-badge" id="np-queue-badge">0</span></button>
           </div>
         </div>
       </div>
@@ -904,12 +917,14 @@ img,svg,video { max-width:100%; }
           <div class="lx-settings-body">
             <label class="lx-field"><span>服务地址</span><div class="lx-base"><input id="lx-base" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:9527" aria-label="洛雪服务地址"><button type="button" class="lx-act" id="lx-base-save">应用</button></div></label>
             <p class="lx-base-hint" id="lx-base-hint"></p>
-            <label class="lx-field"><span>管理密码</span><div class="lx-auth"><input id="lx-password" type="password" autocomplete="off" placeholder="未设置可留空" aria-label="洛雪管理密码"><button type="button" class="lx-refresh" id="lx-source-refresh" aria-label="刷新音源列表" title="刷新音源列表"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button></div></label>
+            <label class="lx-field"><span>管理员密码</span><div class="lx-auth"><input id="lx-admin-password" type="password" autocomplete="off" placeholder="上传 / 开关音源需验证" aria-label="洛雪管理员密码"></div></label>
+            <div class="lx-field"><span>公开音源</span><div class="lx-auth"><button type="button" class="lx-refresh" id="lx-source-refresh" aria-label="刷新音源列表" title="刷新音源列表"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button></div></div>
             <ul class="lx-sources" id="lx-sources"></ul>
             <p class="lx-alert" id="lx-source-alert" role="status"></p>
             <div class="lx-import">
               <h3>添加自定义音源</h3>
               <div class="lx-import-row"><input id="lx-import-url" placeholder="音源脚本 URL" aria-label="音源脚本 URL"><button type="button" class="lx-act lx-act-primary" id="lx-import">导入</button></div>
+              <div class="lx-file-row"><button type="button" class="lx-act" id="lx-file-button">上传 .js 文件</button><span id="lx-file-name">未选择文件 · 最大 512 KB</span><input id="lx-import-file" type="file" accept=".js,text/javascript,application/javascript" aria-label="选择音源脚本文件" hidden></div>
               <details class="lx-paste"><summary>或粘贴脚本内容</summary><textarea id="lx-import-script" placeholder="粘贴完整 .js 音源脚本" aria-label="音源脚本内容"></textarea><button type="button" class="lx-act" id="lx-upload">识别并导入</button></details>
             </div>
           </div>
@@ -937,7 +952,7 @@ img,svg,video { max-width:100%; }
       for (const k of ['loopType','output','favorites.v1','pet.pos','online.search','lx.address']) {
         for (const s of [localStorage, sessionStorage]) {
           const old = s.getItem('soundisle.' + k);
-          if (old !== null && s.getItem('tinggelizi.' + k) === null) s.setItem('tinggelizi.' + k, old);
+          if (old !== null && s.getItem('tinggelizi.' + k) === null) s.setItem('tinggelizi.' + k, old); s.removeItem('soundisle.' + k);
         }
       }
     } catch { /* storage may be unavailable */ }
@@ -963,17 +978,19 @@ img,svg,video { max-width:100%; }
     // The server owns the speaker mode. Local choices made before selecting
     // a speaker may seed an unset preference, never overwrite a known one.
     let loopSeedAttempted = false;
+    let loopSeq = 0;
     function setLoopMode(value) {
       if (![0, 1, 2, 3].includes(value)) return;
+      const previous = state.loopType;
+      const seq = ++loopSeq;
       state.loopType = value;
-      try { localStorage.setItem('tinggelizi.loopType', String(value)); } catch { /* 忽略 */ }
       paintLoopMode();
-      // Server is the SSOT (per user, persisted); it also syncs
-      // player_set_loop when a speaker is selected.
       fetch('/api/play-mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loopType: value }) })
-        .then((r) => { if (!r.ok) throw new Error('mode save failed'); })
-        .catch(() => toast('播放模式保存失败'));
+        .then((r) => { if (!r.ok) throw new Error('mode save failed');
+          if (seq === loopSeq) { try { localStorage.setItem('tinggelizi.loopType', String(value)); } catch { /* 忽略 */ } } })
+        .catch(() => { if (seq === loopSeq) { state.loopType = previous; paintLoopMode(); } toast('播放模式保存失败'); });
     }
+    window.addEventListener('tinggelizi-loop-mode', (event) => setLoopMode(event.detail));
     // Load server mode on start; seed it once from this browser if unset.
     fetch('/api/play-mode').then((r) => r.ok ? r.json() : null).then((data) => {
       if (!data) return;
@@ -1171,10 +1188,8 @@ img,svg,video { max-width:100%; }
           button.append(el('span', 'lyric-text', line.text));
           button.type = 'button'; button.title = '跳转到 ' + time(line.stamp);
           button.addEventListener('click', () => {
-            if (speakerMode()) { if (state.speakerStatus) { state.speakerStatus.positionMs = Math.round(line.stamp * 1000); state.speakerStatus._receivedAt = performance.now(); resetSpeakerClock(); } speakerControl('seek', Math.round(line.stamp * 1000)); }
-            else if (activeMedia === state.current && Number.isFinite(media.duration)) {
-              media.currentTime = Math.min(line.stamp, media.duration); state.position = media.currentTime; paintTime();
-            } else { seek.value = line.stamp; seek.dispatchEvent(new Event('input')); seek.dispatchEvent(new Event('change')); }
+            if (speakerMode()) beginSpeakerSeek(line.stamp);
+            else commitLocalSeek(line.stamp);
             lyricState.active = index; paintLyrics();
           });
           return button;
@@ -1210,23 +1225,74 @@ img,svg,video { max-width:100%; }
     // speaker = last polled position extrapolated, with drift correction
     // learned from each poll so request latency does not push lyrics ahead.
     const speakerClock = { key: '', offset: 0 };
+    // One clock owner for track changes, drag preview and seek
+    // confirmation. Polls/media events are evidence, never a second
+    // position that can overwrite an optimistic seek or a new track.
+    const playbackClock = { speakerKey: '', queueKey: '', trackChangedAt: 0, dragging: false, preview: null, pendingSpeakerSeek: null, pendingLocalSeek: null, speakerSeekTimer: 0, localSeekTimer: 0 };
     function resetSpeakerClock() { speakerClock.key = ''; speakerClock.offset = 0; }
+    function resetLyricClock() {
+      const prev = lyricScroll.children[lyricState.active];
+      if (prev) { prev.classList.remove('active'); prev.removeAttribute('aria-current'); prev.style.removeProperty('--wp'); }
+      lyricState.active = -2; // force paintLyrics to recompute from position 0
+      lyricUserScrollUntil = 0;
+    }
+    function clearPendingSpeakerSeek() { clearTimeout(playbackClock.speakerSeekTimer); playbackClock.pendingSpeakerSeek = null; }
+    function clearPendingLocalSeek() { clearTimeout(playbackClock.localSeekTimer); playbackClock.pendingLocalSeek = null; }
+    function resetPlaybackClockForTrack() {
+      resetSpeakerClock(); resetLyricClock(); clearPendingSpeakerSeek(); clearPendingLocalSeek();
+      playbackClock.dragging = false; playbackClock.preview = null; playbackClock.trackChangedAt = performance.now();
+    }
+    function queuedSpeakerCurrent() {
+      return state.queueFinished || state.queueStopped ? null :
+        (state.speakerQueue.find((entry) => entry.current) || state.speakerQueue[state.speakerQueueIndex] || null);
+    }
+    function speakerQueueKey(entry) {
+      return entry ? [entry.queueId || '', entry.index ?? '', entry.audioId || '', entry.title || entry.name || '', entry.artist || ''].join('\u0000') : '';
+    }
+    function speakerTrackKey(detail = state.speakerStatus) {
+      const queued = queuedSpeakerCurrent();
+      const audioId = detail?.audioId || queued?.audioId || '';
+      const title = detail?.title || detail?.name || queued?.title || queued?.name || '';
+      if (!audioId && !title && !queued) return '';
+      return [queued?.queueId || '', queued?.index ?? '', audioId, title, detail?.artist || queued?.artist || ''].join('\u0000');
+    }
+    function speakerDuration(detail = state.speakerStatus) {
+      return Math.max(0, (detail?.durationMs || queuedSpeakerCurrent()?.durationMs || 0) / 1000);
+    }
+    function expectedSpeakerSeek(pending = playbackClock.pendingSpeakerSeek) {
+      if (!pending) return 0;
+      return pending.target + (pending.playing ? (performance.now() - pending.at) / 1000 : 0);
+    }
+    function expectedLocalSeek(pending = playbackClock.pendingLocalSeek) {
+      if (!pending) return 0;
+      return pending.target + (pending.playing ? (performance.now() - pending.at) / 1000 : 0);
+    }
     function currentPosition() {
+      if (playbackClock.dragging && Number.isFinite(playbackClock.preview)) return Math.max(0, playbackClock.preview);
       if (speakerMode()) {
+        const duration = speakerDuration();
+        if (playbackClock.pendingSpeakerSeek) {
+          const position = expectedSpeakerSeek();
+          return Math.max(0, duration > 0 ? Math.min(position, duration) : position);
+        }
         const status = state.speakerStatus;
         if (!status) return 0;
         let position = (status.positionMs || 0) / 1000 + speakerClock.offset;
         if (status.status === 1 && status._receivedAt) position += (performance.now() - status._receivedAt) / 1000;
-        const duration = (status.durationMs || 0) / 1000;
         return Math.max(0, duration > 0 ? Math.min(position, duration) : position);
+      }
+      const pending = playbackClock.pendingLocalSeek;
+      if (pending?.id === state.current) {
+        if (activeMedia === state.current && media.readyState >= 1 && Number.isFinite(media.currentTime) &&
+            Math.abs(media.currentTime - expectedLocalSeek(pending)) <= 2) return media.currentTime;
+        return pending.target; // freeze at the optimistic target, never stale media time
       }
       if (activeMedia === state.current && media.readyState >= 1 && Number.isFinite(media.currentTime)) return media.currentTime;
       return state.position;
     }
     function learnSpeakerClock(detail) {
       if (!detail || detail.status !== 1 || !Number.isFinite(detail.positionMs)) return;
-      const key = detail.audioId || detail.title || '';
-      const now = performance.now();
+      const key = speakerTrackKey(detail);
       const rttSec = Math.min(2000, Math.max(0, detail._rttMs || 0)) / 2000;
       if (speakerClock.key !== key || !state.speakerStatus?._receivedAt) { speakerClock.key = key; speakerClock.offset = rttSec; return; }
       const predicted = currentPosition();
@@ -1234,6 +1300,110 @@ img,svg,video { max-width:100%; }
       const error = actual - predicted;
       if (Math.abs(error) > 2) { speakerClock.offset = 0; return; } // seek / track change
       speakerClock.offset = Math.max(-1, Math.min(1, speakerClock.offset + error * 0.6));
+    }
+    function normalizeSpeakerTrackChange(detail) {
+      if (!detail) return detail;
+      const key = speakerTrackKey(detail);
+      const changed = Boolean(playbackClock.speakerKey && key && key !== playbackClock.speakerKey);
+      if (changed) { resetSpeakerClock(); resetLyricClock(); clearPendingSpeakerSeek(); playbackClock.trackChangedAt = performance.now(); }
+      const queued = queuedSpeakerCurrent();
+      const corresponds = queued && (detail.audioId ? queued.audioId === detail.audioId :
+        (detail.title || detail.name || '') === (queued.title || queued.name || ''));
+      const ageSec = playbackClock.trackChangedAt ? (performance.now() - playbackClock.trackChangedAt) / 1000 : Infinity;
+      const seekPending = playbackClock.pendingSpeakerSeek;
+      if (seekPending && Math.abs(detail.positionMs / 1000 - expectedSpeakerSeek(seekPending)) <= 3.5) {
+        playbackClock.trackChangedAt = 0;
+        return detail;
+      }
+      if (corresponds && ageSec < 20 && detail.positionMs > 15000 && detail.positionMs / 1000 > ageSec + 5) {
+        // Mixed stale sample: new identity, previous song's clock.
+        return { ...detail, positionMs: Math.round(ageSec * 1000), durationMs: queued.durationMs || 0 };
+      }
+      if (corresponds && ageSec < 20 && detail.positionMs / 1000 <= ageSec + 5) playbackClock.trackChangedAt = 0;
+      return detail;
+    }
+    function confirmSpeakerSeek(detail) {
+      const pending = playbackClock.pendingSpeakerSeek;
+      if (!pending || !detail) return detail;
+      if (pending.key && speakerTrackKey(detail) !== pending.key) { clearPendingSpeakerSeek(); return detail; }
+      const expected = expectedSpeakerSeek(pending);
+      if (Math.abs((detail.positionMs || 0) / 1000 - expected) <= 3.5) { clearPendingSpeakerSeek(); return detail; }
+      return { ...detail, positionMs: Math.round(expected * 1000), durationMs: detail.durationMs || pending.durationMs || 0 };
+    }
+    function scheduleSpeakerSeekCheck() {
+      clearTimeout(playbackClock.speakerSeekTimer);
+      playbackClock.speakerSeekTimer = setTimeout(() => {
+        const pending = playbackClock.pendingSpeakerSeek;
+        if (!pending) return;
+        if (performance.now() - pending.at > 6500) {
+          clearPendingSpeakerSeek(); toast('小爱进度调整未确认，请重试'); window.MiHome?.refreshPlayback(); paintTime(); return;
+        }
+        window.MiHome?.refreshPlayback();
+        if (pending.attempts < 3 && performance.now() - pending.lastAttempt >= 1400) {
+          pending.attempts++; pending.lastAttempt = performance.now();
+          speakerControl('seek', Math.round(expectedSpeakerSeek(pending) * 1000));
+        }
+        scheduleSpeakerSeekCheck();
+      }, 750);
+    }
+    function beginSpeakerSeek(targetSec) {
+      const duration = speakerDuration();
+      const target = Math.max(0, duration > 0 ? Math.min(Number(targetSec) || 0, duration) : Number(targetSec) || 0);
+      playbackClock.pendingSpeakerSeek = { target, at: performance.now(), lastAttempt: performance.now(), attempts: 1,
+        playing: state.speakerStatus?.status === 1, key: speakerTrackKey(), durationMs: Math.round(duration * 1000) };
+      if (state.speakerStatus) { state.speakerStatus.positionMs = Math.round(target * 1000); state.speakerStatus._receivedAt = performance.now(); }
+      resetSpeakerClock(); paintTime();
+      speakerControl('seek', Math.round(target * 1000));
+      scheduleSpeakerSeekCheck();
+    }
+    function applyLocalSeek() {
+      const pending = playbackClock.pendingLocalSeek;
+      if (!pending || activeMedia !== pending.id) return false;
+      try { media.currentTime = expectedLocalSeek(pending); return true; } catch { return false; }
+    }
+    function scheduleLocalSeekCheck() {
+      clearTimeout(playbackClock.localSeekTimer);
+      playbackClock.localSeekTimer = setTimeout(() => {
+        const pending = playbackClock.pendingLocalSeek;
+        if (!pending) return;
+        if (pending.id !== state.current) { clearPendingLocalSeek(); return; }
+        const expected = expectedLocalSeek(pending);
+        if (activeMedia === pending.id && media.readyState >= 1 && Math.abs(media.currentTime - expected) <= 2) {
+          state.position = media.currentTime; clearPendingLocalSeek(); paintTime(); return;
+        }
+        if (performance.now() - pending.at > 6500) {
+          const applied = activeMedia === pending.id && media.readyState >= 1;
+          clearPendingLocalSeek();
+          if (applied) { state.position = media.currentTime; toast('进度调整未确认，请重试'); }
+          paintTime(); return;
+        }
+        if (pending.attempts < 3 && performance.now() - pending.lastAttempt >= 1200) {
+          pending.attempts++; pending.lastAttempt = performance.now(); applyLocalSeek();
+        }
+        scheduleLocalSeekCheck();
+      }, 700);
+    }
+    function commitLocalSeek(targetSec) {
+      const track = positionOf();
+      const duration = track.seconds || (activeMedia === state.current && Number.isFinite(media.duration) ? media.duration : 0);
+      const target = Math.max(0, duration > 0 ? Math.min(Number(targetSec) || 0, duration) : Number(targetSec) || 0);
+      state.position = target;
+      playbackClock.pendingLocalSeek = { id: state.current, target, at: performance.now(), lastAttempt: performance.now(), attempts: 1,
+        playing: state.playing || state.pending };
+      applyLocalSeek();
+      if (activeMedia === state.current && media.ended && target < duration && playbackClock.pendingLocalSeek.playing) media.play().catch(() => {});
+      paintTime(); scheduleLocalSeekCheck();
+    }
+    function setSeekPreview(value) {
+      const duration = speakerMode() ? speakerDuration() : (positionOf().seconds || (Number.isFinite(media.duration) ? media.duration : 0));
+      playbackClock.dragging = true;
+      playbackClock.preview = Math.max(0, duration > 0 ? Math.min(Number(value) || 0, duration) : Number(value) || 0);
+      paintTime();
+    }
+    function commitSeek(value) {
+      playbackClock.dragging = false; playbackClock.preview = null;
+      if (speakerMode()) beginSpeakerSeek(Number(value) || 0);
+      else commitLocalSeek(Number(value) || 0);
     }
     let lyricUserScrollUntil = 0;
     lyricScroll.addEventListener('touchstart', () => { lyricUserScrollUntil = Date.now() + 4000; }, { passive: true });
@@ -1354,7 +1524,7 @@ img,svg,video { max-width:100%; }
     function paintTime() {
       let duration, position, disabled;
       if (speakerMode()) {
-        duration = (state.speakerStatus?.durationMs || 0) / 1000;
+        duration = speakerDuration();
         position = currentPosition();
         disabled = !(duration > 0);
       } else {
@@ -1373,7 +1543,7 @@ img,svg,video { max-width:100%; }
         paintRange(range);
       }
       const npSeek = $('np-seek');
-      if (npSeek && document.activeElement !== npSeek) {
+      if (npSeek) {
         npSeek.max = duration > 0 ? duration : 1;
         npSeek.disabled = disabled;
         npSeek.value = Math.min(position, duration || position);
@@ -1440,7 +1610,7 @@ img,svg,video { max-width:100%; }
         }
         setNowTitle(songName || (status?.status === 1 ? '歌曲信息暂不可用' : '还没有播放内容'));
         paintSpeakerArtwork(status);
-        loadLyrics(`speaker-${status?.audioId || status?.title || state.speaker.id}`, status?.lyricId || '', status?.title || '', status?.audioId || '');
+        loadLyrics(`speaker-${queuedCurrent?.queueId || status?.audioId || status?.title || state.speaker.id}`, status?.lyricId || '', status?.title || '', status?.audioId || '');
         paintTime();
         paintPet();
         return;
@@ -1493,6 +1663,15 @@ img,svg,video { max-width:100%; }
       setIcon($('mute'), value ? 'i-volume' : 'i-mute');
       $('mute').setAttribute('aria-pressed', String(value === 0));
       $('mute').title = value ? '静音' : '恢复音量';
+      $('np-volume').value = value;
+      $('np-volume-value').textContent = `${Math.round(value)}%`;
+      $('np-volume').setAttribute('aria-valuetext', `${value}%`);
+      $('np-volume').setAttribute('aria-label', speakerMode() ? '音箱音量' : '本机音量');
+      $('np-vol-label').textContent = speakerMode() ? '音箱音量' : '本机音量';
+      paintRange($('np-volume'));
+      setIcon($('np-mute'), value ? 'i-volume' : 'i-mute');
+      $('np-mute').setAttribute('aria-pressed', String(value === 0));
+      $('np-mute').title = value ? '静音' : '恢复音量';
     }
     function speakerVolume(value) {
       const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -1632,26 +1811,40 @@ img,svg,video { max-width:100%; }
       state.queueStopped = Boolean(detail.queueStopped);
       state.speakerQueue = detail.queue;
       state.speakerQueueIndex = Number.isInteger(detail.queueIndex) ? detail.queueIndex : detail.queue.findIndex((entry) => entry.current);
+      const currentEntry = queuedSpeakerCurrent();
+      const queueKey = speakerQueueKey(currentEntry);
+      if (playbackClock.queueKey && queueKey && queueKey !== playbackClock.queueKey) {
+        resetPlaybackClockForTrack();
+        if (currentEntry) {
+          // Immediate fresh clock for the dispatched song; the next
+          // poll confirms it instead of carrying the old position.
+          state.speakerStatus = { volume: state.speakerStatus?.volume ?? state.speakerVolume, status: 1,
+            audioId: currentEntry.audioId || '', title: currentEntry.title || currentEntry.name || '',
+            name: currentEntry.name || '', artist: currentEntry.artist || '', album: currentEntry.album || '',
+            cover: currentEntry.cover || '', lyricId: '', positionMs: 0,
+            durationMs: currentEntry.durationMs || 0, _receivedAt: performance.now() };
+          playbackClock.speakerKey = speakerTrackKey(state.speakerStatus);
+        }
+      }
+      if (queueKey) playbackClock.queueKey = queueKey;
       renderQueue();
       return true;
     }
     function unifiedEntries() {
       const entries = [];
       const status = state.speakerStatus;
-      const pending = state.speakerQueue.filter((entry) => entry.pending);
       const queuedCurrent = state.speakerQueue.find((entry) => entry.current);
       const statusName = status?.name || status?.title || '';
       const externalCurrent = !state.queueFinished && !state.queueStopped && speakerMode() && statusName && (!queuedCurrent || (status.audioId && queuedCurrent.audioId && status.audioId !== queuedCurrent.audioId));
-      if (speakerMode() || pending.length || state.optimisticQueue.length) {
+      if (speakerMode() || state.speakerQueue.length || state.optimisticQueue.length) {
         if (externalCurrent) {
           entries.push({ kind: 'speaker', index: -2, name: status.name || status.title, artist: status.artist || '', album: status.album || '', cover: status.cover || '', seconds: (status.durationMs || 0) / 1000, current: true, external: true });
-        } else if (queuedCurrent && (speakerMode() || pending.length)) {
-          entries.push({ kind: 'speaker', index: queuedCurrent.index, queueId: queuedCurrent.queueId, name: queuedCurrent.name || queuedCurrent.title, artist: queuedCurrent.artist || '', album: queuedCurrent.album || '', cover: queuedCurrent.cover || '', seconds: (queuedCurrent.durationMs || 0) / 1000, current: true, status: queuedCurrent.status || 'ready' });
-        } else if (!state.queueFinished && !state.queueStopped && speakerMode() && statusName) {
-          entries.push({ kind: 'speaker', index: -2, name: status.name || status.title, artist: status.artist || '', album: status.album || '', cover: status.cover || '', seconds: (status.durationMs || 0) / 1000, current: true, external: true });
         }
-        for (const entry of pending) {
-          entries.push({ kind: 'speaker', index: entry.index, queueId: entry.queueId, name: entry.name || entry.title, artist: entry.artist || '', album: entry.album || '', cover: entry.cover || '', seconds: (entry.durationMs || 0) / 1000, current: false, status: entry.status || 'ready', resolveErr: entry.resolveErr || '' });
+        // Full queue in original order, current highlighted in place.
+        // Showing only current+pending made shuffle jumps look like
+        // earlier songs were deleted.
+        for (const entry of state.speakerQueue) {
+          entries.push({ kind: 'speaker', index: entry.index, queueId: entry.queueId, name: entry.name || entry.title, artist: entry.artist || '', album: entry.album || '', cover: entry.cover || '', seconds: (entry.durationMs || 0) / 1000, current: Boolean(entry.current) && !externalCurrent, status: entry.status || 'ready', resolveErr: entry.resolveErr || '' });
         }
         for (const entry of state.optimisticQueue) {
           entries.push({ kind: 'speaker', index: -3, name: entry.name, artist: entry.artist || '', album: entry.album || '', cover: entry.cover || '', seconds: entry.seconds || 0, current: false, status: 'pending', optimistic: true });
@@ -1660,7 +1853,7 @@ img,svg,video { max-width:100%; }
       for (const id of state.queue) {
         const track = library.get(id);
         if (!track) continue;
-        entries.push({ kind: 'local', id, name: track.name, artist: track.artist, album: track.album, cover: track.cover || '', art: track.art, seconds: track.seconds, resolving: track.resolving, failed: track.failed, current: state.output === 'local' && id === state.current });
+        entries.push({ kind: 'local', id, name: track.name, artist: track.artist, album: track.album, cover: track.cover || '', art: track.art, seconds: track.seconds, resolving: track.resolving, pendingResolve: track.pendingResolve, failed: track.failed, current: state.output === 'local' && id === state.current });
       }
       return entries;
     }
@@ -1709,54 +1902,104 @@ img,svg,video { max-width:100%; }
       const entries = unifiedEntries();
       const hasPending = entries.some((entry) => !entry.current);
       if (!hasPending) { toast(entries.length ? '没有待播歌曲' : '队列为空'); return; }
+      const localBefore = state.queue;
       state.queue = state.current && state.output === 'local' ? [state.current] : [];
-      try { await speakerQueueAction('clear'); } catch (error) { toast(error.message); }
+      try { await speakerQueueAction('clear'); } catch (error) {
+        state.queue = localBefore; renderList(); renderQueue(); toast(error.message); return;
+      }
       renderList(); renderQueue();
       toast('已清空待播队列');
     }
+    // Windowed queue rendering: 293+ rows used to be rebuilt (x2 lists)
+    // on every state poll, blocking the lyric rAF. Now only ~30 visible
+    // rows exist in DOM, polls with an unchanged signature are no-ops,
+    // and a hidden panel builds nothing until opened.
+    const queueCache = { sig: '', rows: [], offsets: [], total: 0, start: -1, end: -1, count: -1 };
+    const QUEUE_ROW_H = 58, QUEUE_SECTION_H = 30;
+    function queueRows(entries) {
+      const rows = []; let lastKind = '';
+      for (const entry of entries) {
+        if (entry.kind !== lastKind) { lastKind = entry.kind; rows.push({ section: entry.kind === 'speaker' ? '小爱音箱' : '本机' }); }
+        rows.push({ entry });
+      }
+      return rows;
+    }
+    function buildQueueRow(row) {
+      if (row.section) return el('li', 'queue-section', row.section);
+      const entry = row.entry;
+      const item = el('li');
+      const button = el('button', 'queue-track');
+      button.type = 'button';
+      if (entry.current) button.setAttribute('aria-current', 'true');
+      button.title = entry.current ? '正在播放' : `播放 ${entry.name}`;
+      const statusText = entry.kind === 'speaker' && !entry.current
+        ? (entry.status === 'pending' ? '待解析' : entry.status === 'resolving' ? '解析中' : entry.status === 'failed' ? '解析失败·点重试' : '就绪') : '';
+      button.append(cover(entry), textBlock(entry, 'queue'),
+        ...(statusText && !entry.current ? [] : [el('span', 'queue-output', entry.kind === 'speaker' ? (entry.current ? '小爱 · 播放中' : '小爱待播') : (entry.current ? '本机 · 播放中' : '本机'))]),
+        ...(statusText ? [el('span', `queue-status ${entry.status}`, statusText)] : []),
+        el('span', 'numeric', entry.resolving ? '解析中' : entry.failed ? '不可用' : entry.pendingResolve ? '待解析' : time(entry.seconds)));
+      button.addEventListener('click', () => playUnifiedEntry(entry));
+      item.append(button);
+      if (!entry.current) {
+        const remove = el('button', 'queue-remove', '✕');
+        remove.type = 'button';
+        remove.title = `从队列移除 ${entry.name}`;
+        remove.setAttribute('aria-label', remove.title);
+        remove.addEventListener('click', () => removeUnifiedEntry(entry));
+        item.append(remove);
+      }
+      return item;
+    }
+    function renderQueueWindow(scrollToCurrent = false) {
+      const list = $('queue-pop-items');
+      const { rows, offsets, total } = queueCache;
+      if (scrollToCurrent) {
+        const cur = rows.findIndex((row) => row.entry?.current);
+        if (cur >= 0) list.scrollTop = Math.max(0, offsets[cur] - (list.clientHeight || 400) / 3);
+      }
+      const viewH = list.clientHeight || 400;
+      const top = list.scrollTop, bottom = top + viewH;
+      let start = rows.findIndex((row, i) => offsets[i] + (row.section ? QUEUE_SECTION_H : QUEUE_ROW_H) > top);
+      if (start < 0) start = Math.max(0, rows.length - 1);
+      let end = start;
+      while (end < rows.length && offsets[end] < bottom) end++;
+      start = Math.max(0, start - 6);
+      end = Math.min(rows.length, end + 8);
+      if (!scrollToCurrent && start === queueCache.start && end === queueCache.end && list.childElementCount) return;
+      queueCache.start = start; queueCache.end = end;
+      const nodes = [];
+      if (start > 0) { const sp = el('li', 'queue-spacer'); sp.style.height = `${offsets[start]}px`; sp.setAttribute('aria-hidden', 'true'); nodes.push(sp); }
+      for (let i = start; i < end; i++) nodes.push(buildQueueRow(rows[i]));
+      if (end < rows.length) { const sp = el('li', 'queue-spacer'); sp.style.height = `${total - offsets[end]}px`; sp.setAttribute('aria-hidden', 'true'); nodes.push(sp); }
+      const keepTop = list.scrollTop;
+      list.replaceChildren(...nodes);
+      if (list.scrollTop !== keepTop) list.scrollTop = keepTop;
+    }
+    let queueScrollRaf = 0;
+    function onQueueScroll() {
+      if (queueScrollRaf) return;
+      queueScrollRaf = requestAnimationFrame(() => { queueScrollRaf = 0; renderQueueWindow(); });
+    }
     function renderQueue() {
       const entries = unifiedEntries();
-      const buildRows = (withRemove) => {
-        const rows = [];
-        let lastKind = '';
-        for (const entry of entries) {
-          if (entry.kind !== lastKind) {
-            lastKind = entry.kind;
-            const section = el('li', 'queue-section', entry.kind === 'speaker' ? '小爱音箱' : '本机');
-            rows.push(section);
-          }
-          const item = el('li');
-          const button = el('button', 'queue-track');
-          button.type = 'button';
-          if (entry.current) button.setAttribute('aria-current', 'true');
-          button.title = entry.current ? '正在播放' : `播放 ${entry.name}`;
-          const statusText = entry.kind === 'speaker' && !entry.current
-            ? (entry.status === 'pending' ? '待解析' : entry.status === 'resolving' ? '解析中' : entry.status === 'failed' ? '解析失败·点重试' : '就绪')
-            : '';
-          button.append(cover(entry), textBlock(entry, 'queue'),
-            ...(statusText && !entry.current ? [] : [el('span', 'queue-output', entry.kind === 'speaker' ? (entry.current ? '小爱 · 播放中' : '小爱待播') : (entry.current ? '本机 · 播放中' : '本机'))]),
-            ...(statusText ? [el('span', `queue-status ${entry.status}`, statusText)] : []),
-            el('span', 'numeric', entry.resolving ? '准备中' : entry.failed ? '不可用' : time(entry.seconds)));
-          button.addEventListener('click', () => playUnifiedEntry(entry));
-          item.append(button);
-          if (withRemove && !entry.current) {
-            const remove = el('button', 'queue-remove', '✕');
-            remove.type = 'button';
-            remove.title = `从队列移除 ${entry.name}`;
-            remove.setAttribute('aria-label', remove.title);
-            remove.addEventListener('click', () => removeUnifiedEntry(entry));
-            item.append(remove);
-          }
-          rows.push(item);
-        }
-        return rows;
-      };
-      $('queue-items').replaceChildren(...buildRows(false));
-      $('queue-pop-items').replaceChildren(...buildRows(true));
-      $('queue-count').textContent = `${entries.length} 首`;
-      $('queue-badge').textContent = entries.length;
-      $('queue-pop-count').textContent = `${entries.length} 首`;
-      $('queue-pop-empty').hidden = entries.length > 0;
+      if (entries.length !== queueCache.count) {
+        queueCache.count = entries.length;
+        $('queue-count').textContent = `${entries.length} 首`;
+        $('queue-badge').textContent = entries.length;
+        $('np-queue-badge').textContent = entries.length;
+        $('queue-pop-count').textContent = `${entries.length} 首`;
+        $('queue-pop-empty').hidden = entries.length > 0;
+      }
+      const sig = entries.map((e) => [e.kind, e.index, e.queueId || e.id || '', e.current ? 1 : 0, e.status || '', e.resolving ? 1 : 0, e.pendingResolve ? 1 : 0, e.failed ? 1 : 0, e.name].join(':')).join('|');
+      if (sig === queueCache.sig) return; // state poll, nothing changed
+      queueCache.sig = sig;
+      queueCache.rows = queueRows(entries);
+      queueCache.offsets = [];
+      let y = 0;
+      for (const row of queueCache.rows) { queueCache.offsets.push(y); y += row.section ? QUEUE_SECTION_H : QUEUE_ROW_H; }
+      queueCache.total = y;
+      queueCache.start = queueCache.end = -1;
+      if (!$('queue-pop').hidden) renderQueueWindow();
       if (state.view === 'queue') renderList();
     }
     function view(name) {
@@ -1827,7 +2070,7 @@ img,svg,video { max-width:100%; }
 
     // Small original WAV loops keep the standalone preview playable offline.
     function halt(savePosition = true) {
-      if (savePosition && state.playing && state.output === 'local' && activeMedia === state.current && media.readyState >= 1) state.position = media.currentTime;
+      if (savePosition && state.playing && state.output === 'local' && activeMedia === state.current && media.readyState >= 1) state.position = currentPosition();
       ++attempt;
       media.pause();
       state.playing = state.pending = false;
@@ -1836,6 +2079,17 @@ img,svg,video { max-width:100%; }
       const track = positionOf();
       if (!track.id && !speakerMode()) { toast('请先选择歌曲'); return; }
       if (track.resolving) { toast('正在获取播放地址'); return; }
+      if (!speakerMode() && track.searchId && !track.url) {
+        // Resolve on demand: only the current song is fetched, the rest
+        // of a play-all queue stays pending until advance reaches it.
+        track.failed = false;
+        track.pendingResolve = false;
+        track.resolving = true;
+        renderQueue();
+        window.dispatchEvent(new CustomEvent('online-resolve-needed', { detail: { queueId: track.id, searchId: track.searchId } }));
+        toast('正在获取播放地址');
+        return;
+      }
       if (track.failed) { toast('解析失败'); return; }
       media.loop = false;
       if (track.seconds > 0 && state.position >= track.seconds - .04) state.position = 0;
@@ -1857,8 +2111,12 @@ img,svg,video { max-width:100%; }
           if (!track.url) { fail(); return; }
           media.src = track.url;
           activeMedia = track.id;
+          // Confirm the start position once metadata arrives; setting
+          // currentTime before then is ignored by some browsers.
+          playbackClock.pendingLocalSeek = { id: track.id, target: state.position, at: performance.now(), lastAttempt: performance.now(), attempts: 1, playing: true };
+          scheduleLocalSeekCheck();
         }
-        media.currentTime = state.position;
+        try { media.currentTime = state.position; } catch { /* loadedmetadata reapplies */ }
         media.play().then(() => {
           if (token !== attempt) return;
           state.playing = true;
@@ -1878,6 +2136,7 @@ img,svg,video { max-width:100%; }
         toast('在线试听已切回本机播放');
       }
       halt(false);
+      resetPlaybackClockForTrack();
       if (!state.queue.includes(id)) state.queue.push(id);
       state.current = id;
       state.position = 0;
@@ -1891,8 +2150,7 @@ img,svg,video { max-width:100%; }
       const index = state.queue.indexOf(state.current);
       if (state.loopType === 0 && index >= 0) { select(state.current); return; }
       if (state.loopType === 3 && state.queue.length > 1) {
-        const pending = direction > 0 ? state.queue.slice(index + 1) : [];
-        const pool = pending.length ? pending : state.queue.filter((id) => id !== state.current);
+        const pool = state.queue.filter((id) => id !== state.current);
         select(pool[Math.floor(Math.random() * pool.length)]);
         return;
       }
@@ -1915,6 +2173,7 @@ img,svg,video { max-width:100%; }
       const fromSpeaker = state.output === 'speaker';
       const resume = state.playing || state.pending;
       halt();
+      resetPlaybackClockForTrack();
       if (fromSpeaker) {
         window.MiHome?.control('pause').catch(() => {});
         state.speakerStatus = null;
@@ -1940,6 +2199,7 @@ img,svg,video { max-width:100%; }
       state.speaker = event.detail;
       if (changed) {
         clearTimeout(volumeSend);
+        resetPlaybackClockForTrack(); playbackClock.speakerKey = ''; playbackClock.queueKey = '';
         state.speakerStatus = null; speakerTitleCache.clear();
         state.speakerQueue = []; state.speakerQueueIndex = -1;
         state.optimisticQueue = [];
@@ -1975,9 +2235,14 @@ img,svg,video { max-width:100%; }
     window.addEventListener('mihome-playback', (event) => {
       if (event.detail && event.detail.selectedDevice !== state.speaker?.id) return;
       if (event.detail && !applySpeakerQueue(event.detail)) return;
-      learnSpeakerClock(event.detail);
-      state.speakerStatus = cacheSpeakerStatus(event.detail);
-      if (state.speakerStatus) state.speakerStatus._receivedAt = performance.now();
+      let detail = normalizeSpeakerTrackChange(event.detail);
+      detail = confirmSpeakerSeek(detail);
+      learnSpeakerClock(detail);
+      state.speakerStatus = cacheSpeakerStatus(detail);
+      if (state.speakerStatus) {
+        state.speakerStatus._receivedAt = performance.now();
+        playbackClock.speakerKey = speakerTrackKey(state.speakerStatus);
+      } else { clearPendingSpeakerSeek(); resetSpeakerClock(); playbackClock.speakerKey = ''; }
       if (speakerMode()) { paintPlayer(); paintVolume(); }
       renderQueue();
     });
@@ -1990,6 +2255,26 @@ img,svg,video { max-width:100%; }
       state.optimisticQueue.push(detail);
       renderQueue();
     });
+    window.addEventListener('speaker-queue-optimistic-all', (event) => {
+      const detail = event.detail || {};
+      if (!Array.isArray(detail.tracks) || !state.speaker || detail.selectedDevice !== state.speaker.id) return;
+      // Push-all replaces the speaker queue; show the full batch at once
+      // so the badge counts every song before the server responds.
+      state.speakerQueue = [];
+      state.speakerQueueIndex = -1;
+      state.queueFinished = false;
+      state.queueStopped = false;
+      resetPlaybackClockForTrack(); playbackClock.speakerKey = ''; playbackClock.queueKey = '';
+      state.speakerStatus = null;
+      state.optimisticQueue = detail.tracks;
+      renderQueue();
+    });
+    window.addEventListener('speaker-queue-optimistic-clear', (event) => {
+      if (!state.speaker || event.detail?.selectedDevice !== state.speaker.id) return;
+      state.optimisticQueue = [];
+      renderQueue();
+      window.MiHome?.refreshPlayback();
+    });
     window.addEventListener('mihome-track-pushed', (event) => {
       if (!state.speaker || event.detail?.selectedDevice !== state.speaker.id) return;
       if (!applySpeakerQueue(event.detail)) return;
@@ -2000,8 +2285,15 @@ img,svg,video { max-width:100%; }
       const name = detail.name || queuedCurrent?.name || (detail.title || '').split(' - ')[0] || '';
       const artist = detail.singer || detail.artist || queuedCurrent?.artist || (detail.title || '').split(' - ').slice(1).join(' - ') || '';
       if (name) {
-        // Show title/artist immediately; the next playback poll reconciles.
-        state.speakerStatus = { ...(state.speakerStatus || {}), status: 1, name, title: detail.title || name, artist, lyricId: detail.lyricId || state.speakerStatus?.lyricId || '', _receivedAt: performance.now() };
+        // Fresh clock for the pushed song: never spread the previous
+        // status, which carried its position/duration/audioId over.
+        resetPlaybackClockForTrack();
+        state.speakerStatus = { volume: state.speakerStatus?.volume ?? state.speakerVolume, status: 1,
+          audioId: queuedCurrent?.audioId || '', name, title: detail.title || queuedCurrent?.title || name, artist,
+          album: queuedCurrent?.album || '', cover: queuedCurrent?.cover || '', lyricId: detail.lyricId || '',
+          positionMs: 0, durationMs: queuedCurrent?.durationMs || detail.durationMs || 0, _receivedAt: performance.now() };
+        playbackClock.speakerKey = speakerTrackKey(state.speakerStatus);
+        playbackClock.queueKey = speakerQueueKey(queuedCurrent);
       }
       paintPlayer(); renderQueue();
       window.MiHome?.refreshPlayback();
@@ -2016,7 +2308,8 @@ img,svg,video { max-width:100%; }
         library.set(id, {
           id, name: item.name || '在线音乐', artist: item.singer || '在线音源',
           album: item.album || '在线音源', seconds: 0, url: '', online: true,
-          lyricId: '', resolving: true, cover: item.cover || ''
+          lyricId: '', resolving: false, pendingResolve: true, searchId: item.searchId,
+          cover: item.cover || ''
         });
         return id;
       });
@@ -2030,7 +2323,7 @@ img,svg,video { max-width:100%; }
         toast(`已加入待播队列：${items[0].name}`);
       } else {
         state.queue.push(...ids);
-        select(ids[0], false);
+        select(ids[0]);
         toast(`已加入 ${ids.length} 首`);
       }
     });
@@ -2042,6 +2335,8 @@ img,svg,video { max-width:100%; }
       track.seconds = detail.durationMs > 0 ? detail.durationMs / 1000 : 0;
       track.lyricId = detail.lyricId || '';
       track.resolving = false;
+      track.pendingResolve = false;
+      track.failed = false;
       renderQueue();
       if (state.current === track.id && !state.playing && !state.pending) start();
       else if (state.playing && state.queue[state.queue.indexOf(state.current) + 1] === track.id) {
@@ -2055,9 +2350,25 @@ img,svg,video { max-width:100%; }
       const track = library.get(event.detail?.id);
       if (!track?.resolving) return;
       track.resolving = false;
+      track.pendingResolve = false;
       track.failed = true;
       renderQueue();
-      if (state.current === track.id) toast(`无法播放：${track.name}`);
+      if (state.current !== track.id || state.output !== 'local') return;
+      toast(`无法播放，已跳过：${track.name}`);
+      // Skip forward to the next playable song instead of aborting the
+      // queue; list-loop wraps, shuffle picks another, order stops.
+      const index = state.queue.indexOf(track.id);
+      const playable = (id) => id !== track.id && !library.get(id)?.failed;
+      let nextId = '';
+      if (state.loopType === 3) {
+        const pool = state.queue.filter(playable);
+        if (pool.length) nextId = pool[Math.floor(Math.random() * pool.length)];
+      } else {
+        nextId = state.queue.slice(index + 1).find(playable) || '';
+        if (!nextId && state.loopType === 1) nextId = state.queue.slice(0, index).find(playable) || '';
+      }
+      if (nextId) select(nextId);
+      else { halt(false); paintPlayer(); }
     });
 
     // Favorites SSOT: favStore (searchId -> metadata), persisted in
@@ -2069,10 +2380,32 @@ img,svg,video { max-width:100%; }
     const onlineFavorites = new Map(); // searchId -> library id (derived)
     const favStore = new Map();
     const favMeta = (track) => ({ searchId: track.searchId, name: track.name || '', singer: track.singer || track.artist || '', album: track.album || '', cover: track.cover || '' });
+    let favoritesLoaded = false;
     function persistFavorites() {
-      try { localStorage.setItem('tinggelizi.favorites.v1', JSON.stringify([...favStore.values()])); } catch { /* storage may be unavailable */ }
       window.dispatchEvent(new CustomEvent('favorites-changed', { detail: { searchIds: [...favStore.keys()] } }));
+      if (!favoritesLoaded) return;
+      fetch('/api/favorites', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ favorites: [...favStore.values()] }) }).catch(() => toast('收藏保存失败'));
     }
+    async function loadFavorites() {
+      let list = [];
+      try {
+        const r = await fetch('/api/favorites');
+        if (r.ok) list = (await r.json()).favorites || [];
+      } catch { /* keep empty until next login */ }
+      let legacy = [];
+      try { legacy = JSON.parse(localStorage.getItem('tinggelizi.favorites.v1') || '[]'); } catch { legacy = []; }
+      if (!list.length && Array.isArray(legacy) && legacy.length) list = legacy;
+      try { localStorage.removeItem('tinggelizi.favorites.v1'); } catch { /* ignore */ }
+      favStore.clear(); state.favorites.clear(); onlineFavorites.clear();
+      for (const meta of list) {
+        if (meta && meta.searchId) { favStore.set(meta.searchId, meta); state.favorites.add(ensureFavoriteEntry(meta, true)); }
+      }
+      favoritesLoaded = true;
+      persistFavorites();
+      if (state.view === 'favorites') renderList();
+    }
+    window.addEventListener('tinggelizi-auth', (event) => { if (event.detail?.name) loadFavorites(); });
     function ensureFavoriteEntry(meta, resolve) {
       let id = onlineFavorites.get(meta.searchId);
       if (!id || !library.has(id)) {
@@ -2087,12 +2420,6 @@ img,svg,video { max-width:100%; }
       }
       return id;
     }
-    try {
-      const savedFavs = JSON.parse(localStorage.getItem('tinggelizi.favorites.v1') || '[]');
-      if (Array.isArray(savedFavs)) for (const meta of savedFavs) {
-        if (meta && meta.searchId) { favStore.set(meta.searchId, meta); state.favorites.add(ensureFavoriteEntry(meta, false)); }
-      }
-    } catch { /* malformed storage must not block startup */ }
     // online.js (deferred) registers the resolver before DOMContentLoaded.
     window.addEventListener('DOMContentLoaded', () => {
       for (const meta of favStore.values()) {
@@ -2102,7 +2429,6 @@ img,svg,video { max-width:100%; }
           window.dispatchEvent(new CustomEvent('online-favorite-resolve', { detail: { ...meta, queueId: id } }));
         }
       }
-      persistFavorites();
     });
     window.addEventListener('favorites-request', () => {
       window.dispatchEvent(new CustomEvent('favorites-changed', { detail: { searchIds: [...favStore.keys()] } }));
@@ -2154,11 +2480,10 @@ img,svg,video { max-width:100%; }
       const target = targets.find((b) => b.dataset.output !== state.output);
       if (target) target.click();
     });
-    $('np-seek').addEventListener('input', () => {
-      seek.value = $('np-seek').value;
-      seek.dispatchEvent(new Event('input'));
-    });
-    $('np-seek').addEventListener('change', () => seek.dispatchEvent(new Event('change')));
+    $('np-seek').addEventListener('pointerdown', () => { playbackClock.dragging = true; });
+    $('np-seek').addEventListener('input', (event) => setSeekPreview(event.target.value));
+    $('np-seek').addEventListener('change', (event) => commitSeek(event.target.value));
+    $('np-seek').addEventListener('pointercancel', () => { playbackClock.dragging = false; playbackClock.preview = null; paintTime(); });
     $('now-open').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
@@ -2170,7 +2495,7 @@ img,svg,video { max-width:100%; }
       if (name && name !== state.view) view(name);
     });
     document.addEventListener('keydown', (event) => {
-      if (state.view === 'now' && event.key === 'Escape') { event.preventDefault(); toggleNow(); }
+      if (state.view === 'now' && event.key === 'Escape') { event.preventDefault(); const pop = $('queue-pop'); if (!pop.hidden) { pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); $('np-queue-open').setAttribute('aria-expanded', 'false'); } else toggleNow(); }
     });
     $('play').addEventListener('click', () => {
       if (speakerMode()) {
@@ -2190,6 +2515,8 @@ img,svg,video { max-width:100%; }
     $('mode').addEventListener('click', cycleLoopMode);
     $('mode-bottom').addEventListener('click', cycleLoopMode);
     $('np-mode').addEventListener('click', cycleLoopMode);
+    $('np-mute').addEventListener('click', () => $('mute').click());
+    $('np-volume').addEventListener('input', (event) => { $('volume').value = event.target.value; $('volume').dispatchEvent(new Event('input')); });
     $('mute').addEventListener('click', () => {
       if (speakerMode()) {
         const current = state.speakerStatus?.volume ?? state.speakerVolume;
@@ -2206,30 +2533,21 @@ img,svg,video { max-width:100%; }
       if (state.volume) state.lastVolume = state.volume;
       paintVolume();
     });
-    seek.addEventListener('input', () => {
-      if (speakerMode()) {
-        if (state.speakerStatus) {
-          state.speakerStatus.positionMs = Number(seek.value) * 1000;
-          state.speakerStatus._receivedAt = performance.now();
-          resetSpeakerClock();
-        }
-        paintTime();
-        return;
-      }
-      state.position = Number(seek.value);
-      if (activeMedia === state.current) media.currentTime = state.position;
-      paintTime();
-    });
-    seek.addEventListener('change', () => {
-      if (speakerMode() && !seek.disabled) speakerControl('seek', Math.round(Number(seek.value) * 1000));
-    });
+    seek.addEventListener('pointerdown', () => { playbackClock.dragging = true; });
+    seek.addEventListener('input', (event) => setSeekPreview(event.target.value));
+    seek.addEventListener('change', (event) => { if (!seek.disabled) commitSeek(event.target.value); });
+    seek.addEventListener('pointercancel', () => { playbackClock.dragging = false; playbackClock.preview = null; paintTime(); });
     media.addEventListener('loadedmetadata', () => {
       const track = library.get(activeMedia);
       if (track && Number.isFinite(media.duration) && track.seconds !== media.duration) {
         track.seconds = media.duration;
         renderList();
         renderQueue();
-        if (track.id === state.current) paintTime();
+      }
+      if (track?.id === state.current) {
+        if (playbackClock.pendingLocalSeek?.id === track.id) applyLocalSeek();
+        else if (Math.abs(media.currentTime - state.position) > 1) { try { media.currentTime = state.position; } catch { /* ignore */ } }
+        paintTime();
       }
     });
     let queuePollTick = 0;
@@ -2242,15 +2560,28 @@ img,svg,video { max-width:100%; }
     }, 500);
     media.addEventListener('timeupdate', () => {
       if (state.output === 'local' && activeMedia === state.current && state.playing) {
-        state.position = media.currentTime;
+        const pending = playbackClock.pendingLocalSeek;
+        if (!pending || pending.id !== state.current || Math.abs(media.currentTime - expectedLocalSeek(pending)) <= 2) {
+          state.position = media.currentTime;
+          if (pending?.id === state.current) clearPendingLocalSeek();
+        }
         ensureLyricClock();
       }
     });
     media.addEventListener('play', ensureLyricClock);
-    media.addEventListener('seeked', () => { state.position = media.currentTime; paintTime(); });
+    media.addEventListener('seeked', () => {
+      if (activeMedia !== state.current) return;
+      const pending = playbackClock.pendingLocalSeek;
+      if (!pending || pending.id !== state.current || Math.abs(media.currentTime - expectedLocalSeek(pending)) <= 2) {
+        state.position = media.currentTime;
+        if (pending?.id === state.current) clearPendingLocalSeek();
+      }
+      paintTime();
+    });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { paintTime(); ensureLyricClock(); } });
     media.addEventListener('ended', () => {
       if (state.output === 'local' && activeMedia === state.current && state.playing) {
+        clearPendingLocalSeek();
         state.position = media.currentTime;
         move(1, true);
       }
@@ -2509,7 +2840,7 @@ img,svg,video { max-width:100%; }
         closeMenu();
         sourceModal.hidden = false;
         window.dispatchEvent(new CustomEvent('online-open'));
-        $('lx-password').focus();
+        $('lx-source-refresh').focus();
       });
       $('source-modal-close').addEventListener('click', closeSource);
       sourceModal.addEventListener('pointerdown', (event) => { if (event.target === sourceModal) closeSource(); });
@@ -2519,16 +2850,20 @@ img,svg,video { max-width:100%; }
       addEventListener('orientationchange', () => setTimeout(onResize, 60));
       document.addEventListener('pointerdown', (event) => {
         if (!menu.hidden && !menu.contains(event.target) && !pet.contains(event.target)) closeMenu();
-        if (!pop.hidden && !pop.contains(event.target) && !$('queue-open').contains(event.target)) {
-          pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false');
+        if (!pop.hidden && !pop.contains(event.target) && !$('queue-open').contains(event.target) && !$('np-queue-open').contains(event.target)) {
+          pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); $('np-queue-open').setAttribute('aria-expanded', 'false');
         }
       });
-      $('queue-open').addEventListener('click', () => {
+      const toggleQueuePop = () => {
         pop.hidden = !pop.hidden;
         $('queue-open').setAttribute('aria-expanded', String(!pop.hidden));
-        if (!pop.hidden) renderQueue();
-      });
-      $('queue-pop-close').addEventListener('click', () => { pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); });
+        $('np-queue-open').setAttribute('aria-expanded', String(!pop.hidden));
+        if (!pop.hidden) { renderQueue(); requestAnimationFrame(() => renderQueueWindow(true)); }
+      };
+      $('queue-pop-items').addEventListener('scroll', onQueueScroll, { passive: true });
+      $('queue-open').addEventListener('click', toggleQueuePop);
+      $('np-queue-open').addEventListener('click', toggleQueuePop);
+      $('queue-pop-close').addEventListener('click', () => { pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); $('np-queue-open').setAttribute('aria-expanded', 'false'); });
       $('queue-pop-mode').addEventListener('click', () => $('mode').click());
       $('queue-pop-clear').addEventListener('click', () => clearUnifiedQueue());
       $('mi-voice')?.addEventListener('change', (event) => { window.__voiceDesired = event.target.checked; if (!event.target.checked) window.__voiceRunning = false; paintOutput(); });

@@ -11,7 +11,6 @@
   let currentSongs = [];
   let restoredBase = '';
   const searchAlert = $('lx-search-alert');
-  const password = $('lx-password');
   const baseInput = $('lx-base');
   const baseSave = $('lx-base-save');
   const baseHint = $('lx-base-hint');
@@ -19,10 +18,14 @@
   const sourceList = $('lx-sources');
   const sourceAlert = $('lx-source-alert');
   const refreshButton = $('lx-source-refresh');
+  const adminPasswordInput = $('lx-admin-password');
   const importURL = $('lx-import-url');
   const importButton = $('lx-import');
   const uploadScript = $('lx-import-script');
   const uploadButton = $('lx-upload');
+  const fileInput = $('lx-import-file');
+  const fileButton = $('lx-file-button');
+  const fileName = $('lx-file-name');
   const platforms = [...document.querySelectorAll('.lx-platforms button')];
   const labels = { kw: '酷我', wy: '网易云', tx: 'QQ 音乐', kg: '酷狗', mg: '咪咕' };
   let searchSeq = 0;
@@ -35,6 +38,7 @@
   // and the page itself, so the new page starts at its first row.
   function scrollOnlineTop() {
     if (resultsBox) resultsBox.scrollTop = 0;
+    const list = document.getElementById('lx-scroll'); if (list) list.scrollTop = 0;
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
   let sourceBusy = false;
@@ -69,10 +73,26 @@
     if (!response.ok) {
       const error = new Error(data.message || `请求失败（HTTP ${response.status}）`);
       error.status = response.status;
+      error.needsRelogin = Boolean(data.needsRelogin);
+      error.needsAdminPassword = Boolean(data.needsAdminPassword);
       if ((response.status === 401 || response.status === 409) && options.body?.target?.startsWith('speaker')) window.MiHome?.refreshState();
       throw error;
     }
     return data;
+  }
+
+  function explainSource(error) {
+    explain(sourceAlert, error);
+    if (error?.needsAdminPassword) adminPasswordInput?.focus();
+  }
+  function adminPassword() {
+    const password = adminPasswordInput?.value || '';
+    if (!password) {
+      const error = new Error('请先填写管理员密码。');
+      error.needsAdminPassword = true;
+      throw error;
+    }
+    return password;
   }
 
   function explain(node, error) {
@@ -169,7 +189,7 @@
       next.addEventListener('click', () => document.body.dataset.output === 'speaker' ? queueNextOnSpeaker(song, next) : queueSongs([song], next, true));
       const fav = element('button', 'lx-act lx-fav', chartFavorites.has(song.id) ? '♥' : '♡');
       fav.type = 'button'; fav.title = '收藏'; fav.setAttribute('aria-label', `收藏：${song.name}`);
-      fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
+      fav.dataset.searchId = song.id; fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
       fav.addEventListener('click', () => {
         const on = !chartFavorites.has(song.id);
         fav.textContent = on ? '♥' : '♡'; fav.setAttribute('aria-pressed', String(on));
@@ -307,11 +327,35 @@ async function queueNextOnSpeaker(song, button) {
       searchAlert.textContent = '已加入待播：' + data.title;
       window.dispatchEvent(new CustomEvent('mihome-notice', { detail: searchAlert.textContent }));
     } catch (error) {
+      window.dispatchEvent(new CustomEvent('speaker-queue-optimistic-clear', { detail: { selectedDevice: deviceId } }));
       explain(searchAlert, error);
     } finally {
       button.disabled = false;
     }
   }
+
+  // Local queue resolution is on demand: enqueueing 332 songs must not
+  // fire 332 resolve requests. index.html asks for a track when it
+  // becomes current (play-all head, advance, manual jump); failures are
+  // reported per track and the queue skips to the next song.
+  const resolvingTracks = new Set();
+  async function resolveQueuedTrack(queueId, searchId) {
+    if (!queueId || !searchId || resolvingTracks.has(queueId)) return;
+    resolvingTracks.add(queueId);
+    try {
+      const data = await request('song', { method: 'POST', body: { id: searchId } });
+      window.dispatchEvent(new CustomEvent('online-track-resolved', { detail: {
+        id: queueId, url: data.url, durationMs: data.durationMs, lyricId: data.lyricId || ''
+      } }));
+    } catch {
+      window.dispatchEvent(new CustomEvent('online-track-failed', { detail: { id: queueId } }));
+    } finally {
+      resolvingTracks.delete(queueId);
+    }
+  }
+  window.addEventListener('online-resolve-needed', (event) => {
+    resolveQueuedTrack(event.detail?.queueId, event.detail?.searchId);
+  });
 
   function queueSongs(list, button, next = false) {
     const tracks = list.filter(song => song.id).map(song => ({
@@ -324,23 +368,7 @@ async function queueNextOnSpeaker(song, button) {
     button.disabled = true;
     window.dispatchEvent(new CustomEvent('online-queue', { detail: { tracks, next } }));
     button.disabled = false;
-    searchAlert.textContent = '已加入队列，正在获取播放地址…';
-    (async () => {
-      let failed = 0;
-      for (const track of tracks) {
-        if (!track.queueId) continue;
-        try {
-          const data = await request('song', { method: 'POST', body: { id: track.searchId } });
-          window.dispatchEvent(new CustomEvent('online-track-resolved', { detail: {
-            id: track.queueId, url: data.url, durationMs: data.durationMs, lyricId: data.lyricId || ''
-          } }));
-        } catch {
-          failed++;
-          window.dispatchEvent(new CustomEvent('online-track-failed', { detail: { id: track.queueId } }));
-        }
-      }
-      searchAlert.textContent = failed ? `${failed} 首解析失败。` : '';
-    })();
+    searchAlert.textContent = `已加入队列 ${tracks.length} 首。`;
   }
 
   async function previewSong(song, button) {
@@ -384,7 +412,7 @@ async function queueNextOnSpeaker(song, button) {
       const text = element('div', 'lx-source-text');
       const title = element('strong', '', [entry.name, entry.version ? `v${entry.version}` : ''].filter(Boolean).join(' '));
       const detail = element('small', '', [
-        entry.author,
+        '公开源', entry.author,
         Array.isArray(entry.supported) && entry.supported.length ? `支持 ${entry.supported.join(' / ')}` : '',
         failed && entry.error ? entry.error : ''
       ].filter(Boolean).join(' · ') || (entry.enabled ? '已启用' : '未启用'));
@@ -508,7 +536,7 @@ async function queueNextOnSpeaker(song, button) {
     sourceBusy = true;
     refreshButton.disabled = true;
     try {
-      const data = await request('sources', { password: password.value.trim() });
+      const data = await request('sources', { password: adminPasswordInput?.value || '' });
       const list = Array.isArray(data.sources) ? data.sources : [];
       renderSources(list);
       const enabled = list.filter((entry) => entry.enabled).length;
@@ -516,14 +544,13 @@ async function queueNextOnSpeaker(song, button) {
       sourceAlert.textContent = '';
     } catch (error) {
       sourceList.replaceChildren();
-      explain(sourceAlert, error);
-      // Source management needs the lxserver admin password; search does not.
+      explainSource(error);
       // Probe actual connectivity before claiming "未连接".
       let connected = false;
       try { connected = Boolean((await request('lx-status')).connected); } catch { connected = false; }
       if (connected) {
-        sourceCount.textContent = error.status === 401 || error.status === 403 ? '需管理密码' : '已连接';
-        setLXStatus(true, '洛雪已连接'); // 401/403 只是源管理需密码，搜索可用即已连接
+        sourceCount.textContent = '已连接';
+        setLXStatus(true, '洛雪已连接');
       } else {
         sourceCount.textContent = '未连接';
         setLXStatus(false, '洛雪音源未连接');
@@ -538,13 +565,13 @@ async function queueNextOnSpeaker(song, button) {
     button.disabled = true;
     try {
       await request('source/toggle', {
-        method: 'POST', password: password.value.trim(),
+        method: 'POST', password: adminPassword(),
         body: { id: entry.id, enabled: !entry.enabled, allowUnsafe: Boolean(entry.requireUnsafe) }
       });
       sourceAlert.textContent = entry.enabled ? `已停用：${entry.name}` : `已启用：${entry.name}`;
       await loadSources();
     } catch (error) {
-      explain(sourceAlert, error);
+      explainSource(error);
     } finally {
       button.disabled = false;
     }
@@ -557,20 +584,51 @@ async function queueNextOnSpeaker(song, button) {
       importURL.focus();
       return;
     }
-    importButton.disabled = true;
+    if (importBusy) return;
+    setImportBusy(true);
     importButton.textContent = '导入中';
     try {
       const data = await request('source/import', {
-        method: 'POST', password: password.value.trim(), body: { url }
+        method: 'POST', password: adminPassword(), body: { url }
       });
       importURL.value = '';
-      sourceAlert.textContent = `已导入 ${data.filename || data.id || '音源'}。`;
+      sourceAlert.textContent = `已导入并启用 ${data.filename || data.id || '音源'}。`;
       await loadSources();
     } catch (error) {
-      explain(sourceAlert, error);
+      explainSource(error);
     } finally {
-      importButton.disabled = false;
+      setImportBusy(false);
       importButton.textContent = '导入';
+    }
+  }
+
+  let importBusy = false;
+  function setImportBusy(busy) {
+    importBusy = busy;
+    importButton.disabled = busy;
+    uploadButton.disabled = busy;
+    fileButton.disabled = busy;
+    fileInput.disabled = busy;
+  }
+  async function importScript(script, filename, button, busyText, idleText, onDone) {
+    if (importBusy) return false;
+    setImportBusy(true);
+    button.textContent = busyText;
+    try {
+      const body = filename ? { script, filename } : { script };
+      const data = await request('source/import', {
+        method: 'POST', password: adminPassword(), body
+      });
+      if (onDone) onDone();
+      sourceAlert.textContent = `已导入并启用 ${data.filename || data.id || filename || '音源'}。`;
+      await loadSources();
+      return true;
+    } catch (error) {
+      explainSource(error);
+      return false;
+    } finally {
+      setImportBusy(false);
+      button.textContent = idleText;
     }
   }
 
@@ -581,21 +639,42 @@ async function queueNextOnSpeaker(song, button) {
       uploadScript.focus();
       return;
     }
-    uploadButton.disabled = true;
-    uploadButton.textContent = '识别中';
-    try {
-      const data = await request('source/import', {
-        method: 'POST', password: password.value.trim(), body: { script }
-      });
-      uploadScript.value = '';
-      sourceAlert.textContent = `已导入 ${data.filename || data.id || '音源'}。`;
-      await loadSources();
-    } catch (error) {
-      explain(sourceAlert, error);
-    } finally {
-      uploadButton.disabled = false;
-      uploadButton.textContent = '识别并导入';
+    await importScript(script, '', uploadButton, '识别中', '识别并导入', () => { uploadScript.value = ''; });
+  }
+
+  async function importSourceFile(file) {
+    const name = String(file?.name || '').split(/[\\/]/).pop() || '';
+    fileName.textContent = name || '未选择文件 · 最大 512 KB';
+    if (!file) return;
+    if (!/\.js$/i.test(name)) {
+      sourceAlert.textContent = '只支持 .js 音源脚本文件。';
+      return;
     }
+    if (!file.size) {
+      sourceAlert.textContent = '文件是空的。';
+      return;
+    }
+    if (file.size > 512 * 1024) {
+      sourceAlert.textContent = '脚本超过 512 KB。';
+      return;
+    }
+    let script;
+    try {
+      script = typeof file.text === 'function' ? await file.text() : await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error || new Error('读取失败'));
+        reader.readAsText(file);
+      });
+    } catch {
+      sourceAlert.textContent = '文件读取失败，请重新选择。';
+      return;
+    }
+    if (!script.trim() || script.includes('\0')) {
+      sourceAlert.textContent = '文件内容不是有效的音源脚本。';
+      return;
+    }
+    await importScript(script, name.slice(0, 128), fileButton, '导入中', '上传 .js 文件');
   }
 
   for (const button of platforms) {
@@ -613,6 +692,12 @@ async function queueNextOnSpeaker(song, button) {
   baseSave.addEventListener('click', applyBase);
   importButton.addEventListener('click', importFromURL);
   uploadButton.addEventListener('click', uploadScriptFile);
+  fileButton.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    await importSourceFile(file);
+  });
   query.addEventListener('keydown', (event) => { if (event.key === 'Enter') runSearch(1); });
   baseInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -680,27 +765,25 @@ async function queueNextOnSpeaker(song, button) {
     if (!playable.length) { searchAlert.textContent = '结果已过期。'; return; }
     button.disabled = true;
     const deviceId = window.MiHome?.selected || '';
+    // Whole list in one request: the server enqueues everything FIFO
+    // before resolving the first song. Optimistic entries make the
+    // playlist badge show the full count immediately.
+    window.dispatchEvent(new CustomEvent('speaker-queue-optimistic-all', { detail: {
+      selectedDevice: deviceId,
+      tracks: playable.map((song) => ({
+        name: song.name, artist: song.singer || '', album: song.album || '', cover: song.cover || '',
+        seconds: song.durationMs ? song.durationMs / 1000 : 0
+      }))
+    } }));
     try {
-      const first = await request('song', { method: 'POST', body: { id: playable[0].id, target: 'speaker', deviceId } });
-      window.dispatchEvent(new CustomEvent('mihome-track-pushed', { detail: first }));
-      let queued = 0;
-      for (const song of playable.slice(1)) {
-        if (window.MiHome?.selected !== deviceId) throw new Error('音箱已变化。');
-        window.dispatchEvent(new CustomEvent('speaker-queue-optimistic', { detail: {
-          selectedDevice: deviceId,
-          name: song.name, artist: song.singer || '', album: song.album || '', cover: song.cover || '',
-          seconds: song.durationMs ? song.durationMs / 1000 : 0
-        } }));
-        try {
-          const data = await request('song', { method: 'POST', body: { id: song.id, target: 'speaker-append', deviceId } });
-          window.dispatchEvent(new CustomEvent('speaker-queue', { detail: data }));
-          queued++;
-        } catch (error) {
-          if (error.status === 401 || error.status === 409) throw error;
-        }
-      }
-      searchAlert.textContent = `已推送到小爱：${first.title}${queued ? `，后续 ${queued} 首已排队` : ''}。`;
+      const data = await request('song', { method: 'POST', body: { ids: playable.map((song) => song.id), target: 'speaker-all', deviceId } });
+      window.dispatchEvent(new CustomEvent('mihome-track-pushed', { detail: data }));
+      const total = Array.isArray(data.queue) ? data.queue.length : playable.length;
+      searchAlert.textContent = data.ok
+        ? `已推送到小爱：${data.title}，共 ${total} 首${data.failed ? `，${data.failed} 首失败已跳过` : ''}。`
+        : (data.message || `已加入 ${total} 首。`);
     } catch (error) {
+      window.dispatchEvent(new CustomEvent('speaker-queue-optimistic-clear', { detail: { selectedDevice: deviceId } }));
       explain(searchAlert, error);
     } finally {
       button.disabled = false;
@@ -717,7 +800,13 @@ async function queueNextOnSpeaker(song, button) {
     // (dedupe guards platforms ignoring page), paginate locally.
     const seen = new Set(); const all = []; let entity = item;
     for (let page = 1; page <= 10; page++) {
-      const data = await request(`playlist?id=${encodeURIComponent(item.id)}&page=${page}`);
+      let data;
+      try {
+        data = await request(`playlist?id=${encodeURIComponent(item.id)}&page=${page}`);
+      } catch (error) {
+        if (page > 1 && all.length) break; // keep gathered songs
+        throw error;
+      }
       if (token !== undefined && token !== searchSeq && token !== plSeq) return null;
       entity = data.playlist || entity;
       const list = Array.isArray(data.songs) ? data.songs : [];
@@ -726,6 +815,21 @@ async function queueNextOnSpeaker(song, button) {
       if (!data.hasMore || !added) break;
     }
     return { entity, list: all };
+  }
+
+  function renderDetailState(box, message, backLabel, onBack, onRetry) {
+    const back = element('button', 'lx-back', backLabel);
+    back.type = 'button';
+    back.addEventListener('click', onBack);
+    const nodes = [back, element('p', 'lx-empty', message)];
+    if (onRetry) {
+      const retry = element('button', 'lx-act', '重试');
+      retry.type = 'button';
+      retry.addEventListener('click', onRetry);
+      nodes.push(retry);
+    }
+    box.replaceChildren(...nodes);
+    box.hidden = false;
   }
 
   function renderDetailInto(box, item, entity, list, backLabel, onBack) {
@@ -737,7 +841,8 @@ async function queueNextOnSpeaker(song, button) {
     const title = element('h3', 'song-marquee marquee-auto');
     if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(title, entity.name); else title.textContent = entity.name;
     meta.append(title);
-    const sub = [entity.singer, `${list.length} 首`, entity.playCount ? `▶ ${entity.playCount}` : '', entity.detail]
+    const detailText = (entity.detail || '').split(' · ').filter((part) => !/^\d+ 首歌$/.test(part)).join(' · ');
+    const sub = [entity.singer, `${list.length} 首`, entity.playCount ? `▶ ${entity.playCount}` : '', detailText]
       .filter(Boolean).join(' · ');
     meta.append(element('p', '', sub));
     const actions = element('div', 'lx-detail-actions');
@@ -747,6 +852,8 @@ async function queueNextOnSpeaker(song, button) {
     const playSpeaker = element('button', 'lx-act', '推送小爱播放全部');
     playSpeaker.type = 'button';
     playSpeaker.addEventListener('click', () => pushAllSpeaker(list, playSpeaker));
+    playLocal.disabled = !list.length;
+    playSpeaker.disabled = !list.length;
     actions.append(playLocal, playSpeaker);
     meta.append(actions);
     head.append(coverBox(entity, item.kind === 'singer'), meta);
@@ -767,9 +874,11 @@ async function queueNextOnSpeaker(song, button) {
       label.textContent = `第 ${page} / ${pages} 页`;
       prev.disabled = page <= 1; next.disabled = page >= pages;
     };
-    prev.addEventListener('click', () => { page--; paint(); box.scrollIntoView({ block: 'start' }); });
-    next.addEventListener('click', () => { page++; paint(); box.scrollIntoView({ block: 'start' }); });
-    box.replaceChildren(back, head, songsBox, pager);
+    const scroll = element('div', 'lx-detail-scroll');
+    scroll.append(back, head, songsBox);
+    prev.addEventListener('click', () => { page--; paint(); scroll.scrollTop = 0; });
+    next.addEventListener('click', () => { page++; paint(); scroll.scrollTop = 0; });
+    box.replaceChildren(scroll, pager);
     box.hidden = false;
     paint();
     if (!list.length) songsBox.replaceChildren(element('li', 'lx-empty', '暂无歌曲'));
@@ -779,21 +888,24 @@ async function queueNextOnSpeaker(song, button) {
     const token = ++searchSeq;
     status.textContent = '加载中…';
     searchAlert.textContent = '';
+    nav.detail = { kind: item.kind, entity: item };
+    nav.returnTo = returnTo || nav.returnTo || null;
+    const backLabel = item.kind === 'chart' ? '← 返回排行榜' : nav.returnTo?.type === 'song' ? '← 返回歌曲搜索' : '← 返回搜索结果';
+    pagination.hidden = true;
+    playAll.hidden = true;
+    renderDetailState(detailBox, `正在加载「${item.name || ''}」…`, backLabel, goBackFromDetail);
     try {
       const result = await fetchEntitySongs(item, token);
       if (!result || token !== searchSeq) return;
       const { entity, list } = result;
       nav.detail = { kind: item.kind, entity };
-      nav.returnTo = returnTo || null;
       if (item.kind === 'singer' || item.kind === 'album' || item.kind === 'playlist') {
         nav.type = item.kind;
         if (item.source && labels[item.source]) nav.source = item.source;
         query.value = entity.name || item.name || query.value;
         paintNav();
       }
-      renderDetailInto(detailBox, item, entity, list,
-        item.kind === 'chart' ? '← 返回排行榜' : nav.returnTo?.type === 'song' ? '← 返回歌曲搜索' : '← 返回搜索结果',
-        goBackFromDetail);
+      renderDetailInto(detailBox, item, entity, list, backLabel, goBackFromDetail);
       songs.replaceChildren();
       empty.hidden = true;
       nav.page = 1;
@@ -805,6 +917,8 @@ async function queueNextOnSpeaker(song, button) {
       if (token !== searchSeq) return;
       status.textContent = '加载失败';
       explain(searchAlert, error);
+      renderDetailState(detailBox, '加载失败，请重试或返回。', backLabel, goBackFromDetail,
+        () => openEntity(item, nav.returnTo));
     }
   }
 
@@ -832,7 +946,11 @@ async function queueNextOnSpeaker(song, button) {
   let chartFavorites = new Set();
   window.addEventListener('favorites-changed', (event) => {
     chartFavorites = new Set(event.detail?.searchIds || []);
-    if (chartSongs.length) renderChartPage();
+    document.querySelectorAll('.lx-fav,.chart-fav').forEach((button) => {
+      const on = chartFavorites.has(button.dataset.searchId);
+      button.textContent = on ? '♥' : '♡';
+      button.setAttribute('aria-pressed', String(on));
+    });
   });
   window.dispatchEvent(new Event('favorites-request'));
 
@@ -1017,7 +1135,7 @@ async function queueNextOnSpeaker(song, button) {
       fav.type = 'button';
       fav.title = '收藏';
       fav.setAttribute('aria-label', `收藏：${song.name}`);
-      fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
+      fav.dataset.searchId = song.id; fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
       fav.addEventListener('click', () => {
         const on = !chartFavorites.has(song.id);
         fav.textContent = on ? '♥' : '♡';
@@ -1164,15 +1282,22 @@ async function queueNextOnSpeaker(song, button) {
       pl.total = Number(data.total) || 0;
       pl.hasMore = Boolean(data.hasMore);
       const heroItem = page === 1 && !pl.q && items.length > 6 ? items[0] : null;
-      plEls.hero.hidden = !heroItem;
-      plEls.hero.replaceChildren(...(heroItem ? [playlistCard(heroItem, true)] : []));
+      plEls.hero.hidden = true;
+      plEls.hero.replaceChildren();
       const gridItems = heroItem ? items.slice(1) : items;
       window.tinggeliziMarquee?.cleanup(plEls.grid);
-      plEls.grid.replaceChildren(...gridItems.map((item) => {
+      const gridNodes = gridItems.map((item) => {
         const li = element('li');
         li.append(playlistCard(item));
         return li;
-      }));
+      });
+      if (heroItem) {
+        const li = element('li', 'pl-hero-item');
+        li.append(playlistCard(heroItem, true));
+        gridNodes.unshift(li);
+      }
+      plEls.grid.replaceChildren(...gridNodes);
+      plEls.grid.scrollTop = 0;
       plEls.empty.hidden = items.length > 0;
       if (!items.length) plEls.empty.textContent = '暂无歌单';
       plEls.pagination.hidden = !(pl.page > 1 || pl.hasMore);
@@ -1192,20 +1317,21 @@ async function queueNextOnSpeaker(song, button) {
     const token = ++plSeq;
     plEls.alert.textContent = '';
     plEls.browse.hidden = true;
-    plEls.detail.hidden = false;
-    plEls.detail.replaceChildren(element('p', 'lx-empty', '正在加载歌单…'));
+    const backToBrowse = () => {
+      plEls.detail.hidden = true;
+      plEls.browse.hidden = false;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+    renderDetailState(plEls.detail, `正在加载「${item.name || '歌单'}」…`, '← 返回歌单', backToBrowse);
     try {
       const result = await fetchEntitySongs(item, token);
       if (!result || token !== plSeq) return;
-      renderDetailInto(plEls.detail, item, result.entity, result.list, '← 返回歌单', () => {
-        plEls.detail.hidden = true;
-        plEls.browse.hidden = false;
-        window.scrollTo({ top: 0, behavior: 'auto' });
-      });
+      renderDetailInto(plEls.detail, item, result.entity, result.list, '← 返回歌单', backToBrowse);
     } catch (error) {
       if (token !== plSeq) return;
-      plEls.detail.replaceChildren(element('p', 'lx-empty', '加载失败'));
       explain(plEls.alert, error);
+      renderDetailState(plEls.detail, '加载失败，请重试或返回。', '← 返回歌单', backToBrowse,
+        () => openPlaylistDetail(item));
     }
   }
   window.addEventListener('playlists-open', () => {
@@ -1222,17 +1348,8 @@ async function queueNextOnSpeaker(song, button) {
     pushSong({ id: detail.searchId, name: detail.name || '' }, element('button', '', '小爱'));
   });
 
-  window.addEventListener('online-favorite-resolve', async (event) => {
-    const track = event.detail || {};
-    if (!track.queueId || !track.searchId) return;
-    try {
-      const data = await request('song', { method: 'POST', body: { id: track.searchId } });
-      window.dispatchEvent(new CustomEvent('online-track-resolved', { detail: {
-        id: track.queueId, url: data.url, durationMs: data.durationMs, lyricId: data.lyricId || ''
-      } }));
-    } catch {
-      window.dispatchEvent(new CustomEvent('online-track-failed', { detail: { id: track.queueId } }));
-    }
+  window.addEventListener('online-favorite-resolve', (event) => {
+    resolveQueuedTrack(event.detail?.queueId, event.detail?.searchId);
   });
 
   for (const button of typeButtons) {
