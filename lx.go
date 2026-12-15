@@ -150,6 +150,14 @@ func lxError(status int, body []byte) error {
 	if message == "" {
 		message = fmt.Sprintf("LX server HTTP %d", status)
 	}
+	// Never surface lxserver's raw English auth error to the page.
+	if strings.EqualFold(message, "Unauthorized") || strings.EqualFold(message, "Forbidden") ||
+		((status == http.StatusUnauthorized || status == http.StatusForbidden) && strings.HasPrefix(message, "LX server HTTP")) {
+		if status != http.StatusUnauthorized && status != http.StatusForbidden {
+			status = http.StatusUnauthorized
+		}
+		message = "洛雪登录已失效，请退出后重新登录。"
+	}
 	return &lxRequestError{Status: status, Message: message}
 }
 
@@ -293,6 +301,16 @@ func (l *lxClient) resolve(ctx context.Context, songInfo json.RawMessage, qualit
 	status, reply, err := l.doAs(ctx, http.MethodPost, "/api/music/url", nil, json.RawMessage(body), "", username, token)
 	if err != nil {
 		return "", err
+	}
+	// A named user with an expired lxserver token (e.g. lxserver restarted
+	// and dropped its in-memory sessions) gets 401 even though the public
+	// sources need no identity. Retry once anonymously so playback keeps
+	// working through public sources instead of failing with Unauthorized.
+	if (status == http.StatusUnauthorized || status == http.StatusForbidden) && username != "" && token != "" {
+		status, reply, err = l.doAs(ctx, http.MethodPost, "/api/music/url", nil, json.RawMessage(body), "", "", "")
+		if err != nil {
+			return "", err
+		}
 	}
 	if status != http.StatusOK {
 		return "", lxError(status, reply)
