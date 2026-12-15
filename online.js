@@ -1247,15 +1247,22 @@ async function queueNextOnSpeaker(song, button) {
       pl.total = Number(data.total) || 0;
       pl.hasMore = Boolean(data.hasMore);
       const heroItem = page === 1 && !pl.q && items.length > 6 ? items[0] : null;
-      plEls.hero.hidden = !heroItem;
-      plEls.hero.replaceChildren(...(heroItem ? [playlistCard(heroItem, true)] : []));
+      plEls.hero.hidden = true;
+      plEls.hero.replaceChildren();
       const gridItems = heroItem ? items.slice(1) : items;
       window.tinggeliziMarquee?.cleanup(plEls.grid);
-      plEls.grid.replaceChildren(...gridItems.map((item) => {
+      const gridNodes = gridItems.map((item) => {
         const li = element('li');
         li.append(playlistCard(item));
         return li;
-      }));
+      });
+      if (heroItem) {
+        const li = element('li', 'pl-hero-item');
+        li.append(playlistCard(heroItem, true));
+        gridNodes.unshift(li);
+      }
+      plEls.grid.replaceChildren(...gridNodes);
+      plEls.grid.scrollTop = 0;
       plEls.empty.hidden = items.length > 0;
       if (!items.length) plEls.empty.textContent = '暂无歌单';
       plEls.pagination.hidden = !(pl.page > 1 || pl.hasMore);
