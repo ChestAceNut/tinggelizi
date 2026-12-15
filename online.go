@@ -112,6 +112,24 @@ func (a *app) lxEndpoint(action string) http.HandlerFunc {
 	}
 }
 
+func requireSourceIdentity(w http.ResponseWriter, u userIdentity) bool {
+	if !u.Admin && u.LXToken == "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"message": "登录状态已过期，请退出后重新登录。", "needsRelogin": true})
+		return false
+	}
+	return true
+}
+
+func sourceFailure(w http.ResponseWriter, err error) {
+	var request *lxRequestError
+	if errors.As(err, &request) && (request.Status == http.StatusUnauthorized || request.Status == http.StatusForbidden) &&
+		(strings.Contains(request.Message, "公开访问") || strings.Contains(request.Message, "登录")) {
+		writeJSON(w, http.StatusConflict, map[string]any{"message": "登录状态已过期，请退出后重新登录。", "needsRelogin": true})
+		return
+	}
+	lxFailure(w, err)
+}
+
 func (a *app) sourcePassword(r *http.Request, u userIdentity) string {
 	if u.Admin {
 		return a.lxPassword(r)
@@ -879,16 +897,21 @@ func (a *app) proxyCover(w http.ResponseWriter, r *http.Request, raw string) {
 
 func (a *app) listSources(w http.ResponseWriter, r *http.Request) {
 	u, _ := a.currentUser(r)
+	if !requireSourceIdentity(w, u) {
+		return
+	}
 	sources, err := a.lxClient().sources(r.Context(), u, a.sourcePassword(r, u))
 	if err != nil {
-		lxFailure(w, err)
+		sourceFailure(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sources": sources})
 }
 
 func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
-	if u, ok := a.currentUser(r); !ok || !a.rateAllowed("import|"+u.Name, 20) {
+	if u, ok := a.currentUser(r); ok && !requireSourceIdentity(w, u) {
+		return
+	} else if !ok || !a.rateAllowed("import|"+u.Name, 20) {
 		rejected(w, http.StatusTooManyRequests, "导入太频繁，请稍后再试。")
 		return
 	}
@@ -981,8 +1004,11 @@ func (a *app) toggleSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, _ := a.currentUser(r)
+	if !requireSourceIdentity(w, u) {
+		return
+	}
 	if err := a.lxClient().toggleSource(r.Context(), u, a.sourcePassword(r, u), input.ID, input.Enabled, input.Unsafe && u.Admin); err != nil {
-		lxFailure(w, err)
+		sourceFailure(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": input.Enabled})

@@ -61,7 +61,7 @@
 .lx-refresh:hover { background:var(--soft); color:var(--ink); }
 .lx-refresh .ico { width:16px; height:16px; }
 .lx-sources { margin-top:14px; }
-.lx-sources:empty::before { content:"尚未读取音源，请填写管理密码后刷新。"; display:block; padding:12px 0; color:var(--muted); font-size:11px; }
+.lx-sources:empty::before { content:"暂无音源，可在下方添加。"; display:block; padding:12px 0; color:var(--muted); font-size:11px; }
 .lx-source { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--soft); }
 .lx-dot { flex:none; width:6px; height:6px; border-radius:50%; background:#b8b9af; }
 .lx-dot[data-state="on"] { background:var(--olive); }
@@ -542,4 +542,45 @@ body[data-view="playlists"] #pl-detail { flex:1; min-height:0; overflow-y:auto; 
   body[data-view="playlists"] .pl-controls { margin-top:10px; }
   body[data-view="playlists"] .pl-hero { margin-top:10px; }
   body[data-view="playlists"] .pl-grid { margin-top:12px; }
+}
+
+/* Online/charts fill the viewport like playlists: list scrolls internally,
+   pagination sits directly above the bottom dock, no blank gap below. */
+body[data-view="online"] { overflow:hidden; }
+body[data-view="online"] main { height:calc(100dvh - var(--dock-height)); display:flex; flex-direction:column; padding-top:20px; padding-bottom:8px; box-sizing:border-box; }
+body[data-view="online"] .heading { flex:none; margin-bottom:12px; }
+body[data-view="online"] #online-panel { flex:1; min-height:0; display:flex; }
+body[data-view="online"] .lx-search-card { flex:1; min-height:0; width:100%; display:flex; flex-direction:column; }
+body[data-view="online"] .lx-searchbar, body[data-view="online"] .lx-types, body[data-view="online"] .lx-platforms, body[data-view="online"] .lx-alert { flex:none; }
+body[data-view="online"] .lx-results { flex:1; min-height:0; display:flex; flex-direction:column; max-height:none; overflow:hidden; }
+body[data-view="online"] .lx-results .lx-result-head, body[data-view="online"] .lx-results .lx-empty, body[data-view="online"] .lx-results .lx-pagination { flex:none; }
+body[data-view="online"] .lx-results #lx-songs { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-right:5px; }
+body[data-view="online"] #lx-detail { flex:1; min-height:0; display:flex; flex-direction:column; }
+body[data-view="online"] #lx-detail[hidden] { display:none !important; }
+body[data-view="online"] .lx-search-card:has(#lx-detail:not([hidden])) .lx-results { display:none; }
+body[data-view="online"] #lx-detail .lx-back, body[data-view="online"] #lx-detail .lx-detail-head, body[data-view="online"] #lx-detail .lx-pagination { flex:none; }
+body[data-view="online"] #lx-detail .pl-detail-songs { flex:1; min-height:0; max-height:none; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-right:5px; }
+body[data-view="playlists"] #pl-detail { display:flex; flex-direction:column; overflow:hidden; }
+body[data-view="playlists"] #pl-detail .lx-back, body[data-view="playlists"] #pl-detail .lx-detail-head, body[data-view="playlists"] #pl-detail .lx-pagination { flex:none; }
+body[data-view="playlists"] #pl-detail .pl-detail-songs { flex:1; min-height:0; max-height:none; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-right:5px; }
+@media(min-width:681px) {
+  body[data-view="charts"] main { padding-top:20px; padding-bottom:6px; box-sizing:border-box; }
+  body[data-view="charts"] .heading { margin-bottom:12px; }
+  body[data-view="charts"] .chart-main { padding-bottom:2px; }
+  body[data-view="playlists"] main { padding-bottom:8px; }
+}
+@media(max-width:680px) {
+  body[data-view="online"] main, body[data-view="charts"] main { height:calc(100dvh - var(--dock-height) - 67px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding:12px 12px 6px; }
+  body[data-view="online"] .heading { display:none; }
+  body[data-view="charts"] { overflow:hidden; }
+  body[data-view="charts"] main { display:flex; flex-direction:column; box-sizing:border-box; }
+  body[data-view="charts"] .heading { flex:none; margin-bottom:8px; }
+  body[data-view="charts"] #charts-panel { flex:1; min-height:0; display:flex; }
+  body[data-view="charts"] .chart-card { flex:1; min-height:0; width:100%; display:flex; flex-direction:column; }
+  body[data-view="charts"] .chart-top, body[data-view="charts"] .chart-alert { flex:none; }
+  body[data-view="charts"] .chart-body { flex:1; min-height:0; display:flex; flex-direction:column; }
+  body[data-view="charts"] .chart-boards { flex:none; }
+  body[data-view="charts"] .chart-main { flex:1; min-height:0; display:flex; flex-direction:column; padding-bottom:2px; }
+  body[data-view="charts"] .chart-table-wrap { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+  body[data-view="charts"] .chart-pagination { flex:none; }
 }

@@ -72,10 +72,22 @@
     if (!response.ok) {
       const error = new Error(data.message || `请求失败（HTTP ${response.status}）`);
       error.status = response.status;
+      error.needsRelogin = Boolean(data.needsRelogin);
       if ((response.status === 401 || response.status === 409) && options.body?.target?.startsWith('speaker')) window.MiHome?.refreshState();
       throw error;
     }
     return data;
+  }
+
+  function explainSource(error) {
+    explain(sourceAlert, error);
+    if (error?.needsRelogin) {
+      const button = element('button', 'lx-act', '退出并重新登录');
+      button.type = 'button';
+      button.style.marginLeft = '8px';
+      button.addEventListener('click', () => document.getElementById('app-logout')?.click());
+      sourceAlert.append(button);
+    }
   }
 
   function explain(node, error) {
@@ -527,7 +539,7 @@ async function queueNextOnSpeaker(song, button) {
       sourceAlert.textContent = '';
     } catch (error) {
       sourceList.replaceChildren();
-      explain(sourceAlert, error);
+      explainSource(error);
       // Probe actual connectivity before claiming "未连接".
       let connected = false;
       try { connected = Boolean((await request('lx-status')).connected); } catch { connected = false; }
@@ -554,7 +566,7 @@ async function queueNextOnSpeaker(song, button) {
       sourceAlert.textContent = entry.enabled ? `已停用：${entry.name}` : `已启用：${entry.name}`;
       await loadSources();
     } catch (error) {
-      explain(sourceAlert, error);
+      explainSource(error);
     } finally {
       button.disabled = false;
     }
@@ -578,7 +590,7 @@ async function queueNextOnSpeaker(song, button) {
       sourceAlert.textContent = `已导入 ${data.filename || data.id || '音源'}。`;
       await loadSources();
     } catch (error) {
-      explain(sourceAlert, error);
+      explainSource(error);
     } finally {
       setImportBusy(false);
       importButton.textContent = '导入';
@@ -607,7 +619,7 @@ async function queueNextOnSpeaker(song, button) {
       await loadSources();
       return true;
     } catch (error) {
-      explain(sourceAlert, error);
+      explainSource(error);
       return false;
     } finally {
       setImportBusy(false);
