@@ -69,6 +69,8 @@ type browserSession struct {
 	speakerIndex       int
 	speakerAudioID     string
 	speakerDispatchAt  time.Time // last dispatch; ignore stale device status briefly
+	speakerSeekAt      time.Time // last confirmed seek command; its position is not stale
+	speakerSeekPos     int64
 	// Desired playback mode chosen in 听个栗子 (official device values:
 	// 0 single, 1 list, 2 order, 3 shuffle). This is authoritative for the
 	// server queue; the device may still report a stale mode (e.g. list
@@ -1269,6 +1271,9 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				log.Printf("mihome control %s failed: %v", input.Action, err)
 				rejected(w, http.StatusBadGateway, "音箱没有确认这条指令，请稍后重试。")
 				return
+			}
+			if input.Action == "seek" {
+				s.speakerSeekAt, s.speakerSeekPos = time.Now(), int64(input.Value)
 			}
 			a.startQueueWatcherLocked(s)
 			payload := s.speakerQueuePayload()

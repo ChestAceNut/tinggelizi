@@ -182,9 +182,47 @@ func (s *browserSession) attachSpeakerQueue(status *playback) bool {
 	if status == nil {
 		return false
 	}
+	dispatchAge := time.Since(s.speakerDispatchAt)
+	recentDispatch := !s.speakerDispatchAt.IsZero() && dispatchAge >= 0 && dispatchAge < 20*time.Second
 	stale := status.AudioID != "" && s.speakerAudioID != "" &&
-		status.AudioID != s.speakerAudioID && !s.speakerDispatchAt.IsZero() &&
-		time.Since(s.speakerDispatchAt) < 20*time.Second
+		status.AudioID != s.speakerAudioID && recentDispatch
+	// A dispatched song always starts at zero. Some firmware updates
+	// audio_id/title first but keeps reporting the previous song's
+	// position/duration for a few polls; that mixed sample made the
+	// second song appear to start near the end of the first. Normalize
+	// both the wholly stale and mixed samples to the dispatched item
+	// until the reported position is plausible for its age.
+	if recentDispatch && !s.speakerQueueStopped && !s.speakerQueueFinished &&
+		s.speakerIndex >= 0 && s.speakerIndex < len(s.speakerQueue) {
+		expected := s.speakerQueue[s.speakerIndex]
+		seekAge := time.Since(s.speakerSeekAt)
+		seekConfirmed := !s.speakerSeekAt.IsZero() && seekAge >= 0 && seekAge < 20*time.Second &&
+			status.Position >= s.speakerSeekPos-3500 && status.Position <= s.speakerSeekPos+seekAge.Milliseconds()+3500
+		mixed := expected.AudioID != "" && status.AudioID == expected.AudioID && !seekConfirmed &&
+			status.Position > dispatchAge.Milliseconds()+5000 && status.Position > 15000
+		if stale || mixed {
+			stale = true
+			status.AudioID = expected.AudioID
+			status.Name, status.Artist, status.Album, status.Cover = expected.Name, expected.Artist, expected.Album, expected.Cover
+			status.Title = expected.Title
+			if status.Title == "" {
+				status.Title = status.Name
+				if status.Artist != "" {
+					status.Title += " - " + status.Artist
+				}
+			}
+			status.LyricID = expected.SongID
+			status.Position = dispatchAge.Milliseconds()
+			if expected.Duration > 0 {
+				status.Duration = expected.Duration
+			} else if mixed {
+				status.Duration = 0
+			}
+			if status.Status == 0 {
+				status.Status = 1
+			}
+		}
+	}
 	if status.AudioID != "" && !s.speakerQueueStopped && !stale {
 		for index, item := range s.speakerQueue {
 			if item.AudioID == status.AudioID {
