@@ -490,9 +490,12 @@ button.chart-cell-text { width:100%; }
 
 /* Pagination sits below its list, never over rows: the list scrolls
    internally on desktop and the pager is a solid bar under it. */
-.lx-pagination, .chart-pagination { position:static; z-index:auto; margin-top:0; padding:12px 0 4px; background:var(--paper); border-top:1px solid var(--line); }
+.lx-pagination, .chart-pagination { position:static; z-index:auto; flex:0 0 auto; height:46px; min-height:46px; max-height:46px; box-sizing:border-box; margin-top:0; padding:5px 0; gap:10px; background:var(--paper); border-top:1px solid var(--line); font-size:13px; line-height:1; }
+.lx-pagination .lx-act, .chart-pagination .lx-act { height:34px; min-height:34px; min-width:76px; padding:0 14px; font-size:13px; border-radius:8px; }
+.lx-pagination span, .chart-pagination span { min-width:76px; white-space:nowrap; }
 .pl-pagination { background:var(--surface); }
 .chart-pagination { background:var(--surface); }
+body[data-view="charts"] .chart-pagination { padding:5px 0; }
 @media(min-width:681px) {
   .lx-results:has(.lx-song), .lx-results:has(.lx-entity) { display:flex; flex-direction:column; max-height:calc(100dvh - var(--dock-height) - 285px); min-height:280px; overflow:hidden; padding-right:0; }
   .lx-results .lx-result-head, .lx-results .lx-empty, .lx-results .lx-pagination { flex:none; }
@@ -504,6 +507,6 @@ button.chart-cell-text { width:100%; }
 }
 @media(max-width:680px) {
   .lx-results:has(.lx-song) { padding-bottom:0; scroll-padding-bottom:0; }
-  .lx-pagination, .chart-pagination { padding:10px 0 6px; }
-  .lx-pagination .lx-act { min-height:42px; min-width:76px; }
+  .lx-pagination, .chart-pagination { height:50px; min-height:50px; max-height:50px; padding:5px 0; gap:8px; }
+  .lx-pagination .lx-act, .chart-pagination .lx-act { height:40px; min-height:40px; min-width:72px; padding:0 12px; }
 }
