@@ -126,6 +126,7 @@ type app struct {
 	userSessions         map[string]userSession // key: SHA-256(token), never raw token
 	userSessionsLoaded   bool
 	loginAttempts        map[string][]time.Time
+	revokedSessions      map[string]time.Time // session hash -> tombstone expiry (auto-logout notice)
 	bindingStore         *bindingStore
 	favoritesStore       *favoritesStore
 }
@@ -1533,7 +1534,7 @@ func newBootstrapApp(host string, provider xiaomi, media *mediaStore, lx *lxClie
 		} else {
 			// Login required for everything except login/setup/health/icon.
 			switch r.URL.Path {
-			case "/healthz", "/icon.png", "/favicon.ico", "/api/auth/login", "/api/setup/lx", "/api/auth/lx-status":
+			case "/healthz", "/icon.png", "/favicon.ico", "/api/auth/login", "/api/setup/lx", "/api/auth/lx-status", "/api/auth/me":
 			default:
 				if u, ok := a.currentUser(r); ok {
 					r = r.WithContext(withUser(r.Context(), u))

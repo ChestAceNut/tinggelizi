@@ -42,6 +42,10 @@ type userSession struct {
 	user     userIdentity
 	expires  time.Time
 	remember bool
+	// checkedAt is the last lxserver revalidation attempt (login counts);
+	// strikes counts consecutive definitive token rejections.
+	checkedAt time.Time
+	strikes   int
 }
 
 // Persisted form of a remembered session. The map key is SHA-256(token);
@@ -57,6 +61,11 @@ const (
 	rememberSessionTTL = 30 * 24 * time.Hour
 	shortSessionTTL    = 12 * time.Hour
 )
+
+// Sessions are revalidated against lxserver at most this often, in the
+// background, so a deleted/disabled account or a password change logs
+// the user out here too without a lxserver round trip per request.
+var sessionRevalidateInterval = time.Minute
 
 func sessionTokenHash(token string) string {
 	sum := sha256.Sum256([]byte(token))
@@ -345,7 +354,130 @@ func (a *app) currentUser(r *http.Request) (userIdentity, bool) {
 		}
 		return userIdentity{}, false
 	}
+	if time.Since(s.checkedAt) >= sessionRevalidateInterval {
+		// Stamp before unlocking so parallel requests don't stampede
+		// lxserver; the check itself runs off the request path.
+		s.checkedAt = time.Now()
+		a.userSessions[hash] = s
+		go a.revalidateUserSession(hash, s.user)
+	}
 	return s.user, true
+}
+
+// revalidateUserSession asks lxserver whether this account still exists
+// and is still usable. Only a definitive answer revokes the session:
+// lxserver unreachable, a 5xx, or a garbled reply keeps the user logged
+// in and the next interval retries.
+func (a *app) revalidateUserSession(hash string, user userIdentity) {
+	client := a.lxClient()
+	if client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	invalid, strike := a.lxAccountInvalid(ctx, client, user)
+	if !invalid && !strike {
+		a.authMu.Lock()
+		if s, ok := a.userSessions[hash]; ok && s.strikes != 0 {
+			s.strikes = 0
+			a.userSessions[hash] = s
+		}
+		a.authMu.Unlock()
+		return
+	}
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	a.ensureUserSessionsLocked()
+	if strike && !invalid {
+		// A rejected lx token can also mean lxserver restarted (its
+		// sessions are in-memory). Require a second rejection one
+		// interval later before logging the user out.
+		if s, ok := a.userSessions[hash]; ok {
+			s.strikes++
+			if s.strikes < 2 {
+				a.userSessions[hash] = s
+				return
+			}
+		} else {
+			return
+		}
+	}
+	// Revoke every session of this account, remembered ones included,
+	// and leave a tombstone so the browser gets a clear notice.
+	if a.revokedSessions == nil {
+		a.revokedSessions = map[string]time.Time{}
+	}
+	now := time.Now()
+	for h, s := range a.userSessions {
+		if s.user.Name == user.Name && s.user.Admin == user.Admin {
+			delete(a.userSessions, h)
+			a.revokedSessions[h] = now.Add(time.Hour)
+		}
+	}
+	for h, exp := range a.revokedSessions {
+		if now.After(exp) {
+			delete(a.revokedSessions, h)
+		}
+	}
+	a.saveUserSessionsLocked()
+	log.Printf("洛雪账号 %s 已失效，自动下线", user.Name)
+}
+
+// lxAccountInvalid reports (invalid, strike): invalid is definitive
+// (account deleted/disabled, admin password changed); strike is a
+// rejected user token (deleted, password changed, or lxserver restart).
+// Anything inconclusive returns (false, false).
+func (a *app) lxAccountInvalid(ctx context.Context, client *lxClient, user userIdentity) (bool, bool) {
+	if user.Admin {
+		password := a.lxAdminPassword()
+		if password == "" {
+			return false, false
+		}
+		_, ok, err := validateLXLogin(ctx, client, "admin", password)
+		return err == nil && !ok, false
+	}
+	// With the admin password saved, the user list is definitive for
+	// deleted/disabled. Without it, fall through to the token check.
+	if password := a.lxAdminPassword(); password != "" {
+		status, body, err := client.do(ctx, http.MethodGet, "/api/users", nil, nil, password)
+		if err == nil && status == 200 {
+			var users []struct {
+				Name     string `json:"name"`
+				Disabled bool   `json:"disabled"`
+			}
+			if json.Unmarshal(body, &users) == nil {
+				for _, u := range users {
+					if u.Name == user.Name {
+						if u.Disabled {
+							return true, false
+						}
+						goto token
+					}
+				}
+				return true, false // deleted in lxserver
+			}
+		}
+		// Inconclusive list (stale admin password, 5xx): token decides.
+	}
+token:
+	if user.LXToken == "" {
+		return false, false
+	}
+	status, body, err := client.doAs(ctx, http.MethodGet, "/api/user/auth/verify", nil, nil, "", user.Name, user.LXToken)
+	if err != nil || status != 200 {
+		return false, false
+	}
+	var res struct {
+		Valid    bool   `json:"valid"`
+		Username string `json:"username"`
+	}
+	if json.Unmarshal(body, &res) != nil {
+		return false, false
+	}
+	if res.Valid && res.Username == user.Name {
+		return false, false
+	}
+	return false, true
 }
 
 func (a *app) requireUser(w http.ResponseWriter, r *http.Request) (userIdentity, bool) {
@@ -545,7 +677,7 @@ func (a *app) createUserSession(w http.ResponseWriter, r *http.Request, user use
 	expires := time.Now().Add(ttl)
 	a.authMu.Lock()
 	a.ensureUserSessionsLocked()
-	a.userSessions[sessionTokenHash(token)] = userSession{user: user, expires: expires, remember: remember}
+	a.userSessions[sessionTokenHash(token)] = userSession{user: user, expires: expires, remember: remember, checkedAt: time.Now()}
 	if remember {
 		a.saveUserSessionsLocked()
 	}
@@ -574,6 +706,16 @@ func (a *app) authLogout(w http.ResponseWriter, r *http.Request) {
 func (a *app) authMe(w http.ResponseWriter, r *http.Request) {
 	u, ok := a.currentUser(r)
 	if !ok {
+		if c, err := r.Cookie(userCookie); err == nil && c.Value != "" {
+			a.authMu.Lock()
+			exp, revoked := a.revokedSessions[sessionTokenHash(c.Value)]
+			a.authMu.Unlock()
+			if revoked && time.Now().Before(exp) {
+				http.SetCookie(w, &http.Cookie{Name: userCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureRequest(r)})
+				writeJSON(w, 401, map[string]any{"message": "洛雪账号已失效，已自动下线，请重新登录。", "revoked": true})
+				return
+			}
+		}
 		rejected(w, 401, "未登录。")
 		return
 	}

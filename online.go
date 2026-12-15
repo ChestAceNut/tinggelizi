@@ -112,29 +112,35 @@ func (a *app) lxEndpoint(action string) http.HandlerFunc {
 	}
 }
 
-func requireSourceIdentity(w http.ResponseWriter, u userIdentity) bool {
-	if !u.Admin && u.LXToken == "" {
-		writeJSON(w, http.StatusConflict, map[string]any{"message": "登录状态已过期，请退出后重新登录。", "needsRelogin": true})
-		return false
-	}
-	return true
-}
-
 func sourceFailure(w http.ResponseWriter, err error) {
 	var request *lxRequestError
-	if errors.As(err, &request) && (request.Status == http.StatusUnauthorized || request.Status == http.StatusForbidden) &&
-		(strings.Contains(request.Message, "公开访问") || strings.Contains(request.Message, "登录")) {
-		writeJSON(w, http.StatusConflict, map[string]any{"message": "登录状态已过期，请退出后重新登录。", "needsRelogin": true})
+	if errors.As(err, &request) && (request.Status == http.StatusUnauthorized || request.Status == http.StatusForbidden) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"message": "管理员密码错误。", "needsAdminPassword": true})
 		return
 	}
 	lxFailure(w, err)
 }
 
-func (a *app) sourcePassword(r *http.Request, u userIdentity) string {
-	if u.Admin {
-		return a.lxPassword(r)
+// verifySourceAdmin requires the Luoxue admin password (any logged-in
+// account may supply it; no admin role login needed) and proves it
+// against lxserver before source upload/toggle.
+func (a *app) verifySourceAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
+	password := strings.TrimSpace(r.Header.Get("X-LX-Password"))
+	if password == "" {
+		writeJSON(w, http.StatusForbidden, map[string]any{"message": "请先填写管理员密码。", "needsAdminPassword": true})
+		return "", false
 	}
-	return ""
+	_, valid, err := validateLXLogin(r.Context(), a.lxClient(), "admin", password)
+	if err != nil {
+		rejected(w, http.StatusBadGateway, "无法连接洛雪服务。")
+		return "", false
+	}
+	if !valid {
+		writeJSON(w, http.StatusForbidden, map[string]any{"message": "管理员密码错误。", "needsAdminPassword": true})
+		return "", false
+	}
+	a.rememberAdminPassword(password)
+	return password, true
 }
 
 func (a *app) lxPassword(r *http.Request) string {
@@ -897,10 +903,15 @@ func (a *app) proxyCover(w http.ResponseWriter, r *http.Request, raw string) {
 
 func (a *app) listSources(w http.ResponseWriter, r *http.Request) {
 	u, _ := a.currentUser(r)
-	if !requireSourceIdentity(w, u) {
-		return
+	password := a.lxPassword(r)
+	if strings.TrimSpace(r.Header.Get("X-LX-Password")) != "" {
+		verified, ok := a.verifySourceAdmin(w, r)
+		if !ok {
+			return
+		}
+		password = verified
 	}
-	sources, err := a.lxClient().sources(r.Context(), u, a.sourcePassword(r, u))
+	sources, err := a.lxClient().sources(r.Context(), u, password)
 	if err != nil {
 		sourceFailure(w, err)
 		return
@@ -909,9 +920,7 @@ func (a *app) listSources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
-	if u, ok := a.currentUser(r); ok && !requireSourceIdentity(w, u) {
-		return
-	} else if !ok || !a.rateAllowed("import|"+u.Name, 20) {
+	if u, ok := a.currentUser(r); !ok || !a.rateAllowed("import|"+u.Name, 20) {
 		rejected(w, http.StatusTooManyRequests, "导入太频繁，请稍后再试。")
 		return
 	}
@@ -963,7 +972,11 @@ func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	u, _ := a.currentUser(r)
-	result, err := a.lxClient().importSource(r.Context(), u, a.sourcePassword(r, u), input.Script, input.Filename, input.URL, input.Unsafe && u.Admin)
+	password, ok := a.verifySourceAdmin(w, r)
+	if !ok {
+		return
+	}
+	result, err := a.lxClient().importSource(r.Context(), u, password, input.Script, input.Filename, input.URL, input.Unsafe)
 	if err != nil {
 		status := http.StatusBadGateway
 		if result.RequireUnsafe || result.DisabledVM {
@@ -982,22 +995,22 @@ func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// lxserver stores uploads disabled; enable and read back so success here
-	// means the source is actually visible and usable for this user.
+	// means the source is actually visible in the Luoxue public list.
 	if result.ID == "" {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"message": "洛雪未返回音源 ID，上传未生效。"})
 		return
 	}
-	if err := a.lxClient().toggleSource(r.Context(), u, a.sourcePassword(r, u), result.ID, true, input.Unsafe && u.Admin); err != nil {
+	if err := a.lxClient().toggleSource(r.Context(), u, password, result.ID, true, input.Unsafe); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"message": "音源已上传但启用失败：" + err.Error(), "id": result.ID})
 		return
 	}
-	list, err := a.lxClient().sources(r.Context(), u, a.sourcePassword(r, u))
+	list, err := a.lxClient().sources(r.Context(), u, password)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"message": "音源已上传但回查失败：" + err.Error(), "id": result.ID})
 		return
 	}
 	for _, item := range list {
-		if item.ID == result.ID && item.Enabled && item.Owner == expectedSourceOwner(u) {
+		if item.ID == result.ID && item.Enabled && item.Owner == expectedSourceOwner {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok": true, "id": result.ID, "filename": result.Filename, "supported": result.Supported,
 				"enabled": true, "owner": item.Owner, "isPublic": item.IsPublic,
@@ -1026,10 +1039,15 @@ func (a *app) toggleSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, _ := a.currentUser(r)
-	if !requireSourceIdentity(w, u) {
+	if !a.rateAllowed("source-toggle|"+u.Name, 60) {
+		rejected(w, http.StatusTooManyRequests, "操作太频繁，请稍后再试。")
 		return
 	}
-	if err := a.lxClient().toggleSource(r.Context(), u, a.sourcePassword(r, u), input.ID, input.Enabled, input.Unsafe && u.Admin); err != nil {
+	password, ok := a.verifySourceAdmin(w, r)
+	if !ok {
+		return
+	}
+	if err := a.lxClient().toggleSource(r.Context(), u, password, input.ID, input.Enabled, input.Unsafe); err != nil {
 		sourceFailure(w, err)
 		return
 	}
@@ -1046,8 +1064,8 @@ func (a *app) onlineEndpoint(action string) http.HandlerFunc {
 		case "sources":
 			a.listSources(w, r)
 		case "import", "toggle":
-			// Any logged-in user manages their own sources (login is
-			// enforced globally); admin manages public sources.
+			// Source upload/toggle verify the Luoxue admin password
+			// server-side; login is enforced globally.
 			if action == "import" {
 				a.importSource(w, r)
 			} else {

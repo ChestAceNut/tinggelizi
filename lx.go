@@ -349,25 +349,13 @@ func (l *lxClient) lyric(ctx context.Context, song json.RawMessage) (map[string]
 	return result, nil
 }
 
-// sourceOwner matches the Luoxue UI scope: a logged-in user manages
-// username=<account> sources; the admin/public view uses username=default
-// (lxserver normalizes default/open/_open to the public _open store).
-func sourceOwner(u userIdentity) string {
-	if u.Admin || u.Name == "" {
-		return "default"
-	}
-	return u.Name
-}
-
-func expectedSourceOwner(u userIdentity) string {
-	if u.Admin || u.Name == "" {
-		return "open"
-	}
-	return u.Name
-}
+// Source management always uses the Luoxue admin/public scope
+// (username=default, stored as owner=open), verified by admin password.
+const sourceScope = "default"
+const expectedSourceOwner = "open"
 
 func (l *lxClient) sources(ctx context.Context, u userIdentity, password string) ([]lxSource, error) {
-	status, body, err := l.doAs(ctx, http.MethodGet, "/api/custom-source/list", url.Values{"username": {sourceOwner(u)}}, nil, password, u.Name, u.LXToken)
+	status, body, err := l.doAs(ctx, http.MethodGet, "/api/custom-source/list", url.Values{"username": {sourceScope}}, nil, password, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -393,6 +381,9 @@ func (l *lxClient) sources(ctx context.Context, u userIdentity, password string)
 	}
 	sources := make([]lxSource, 0, len(raw))
 	for _, item := range raw {
+		if item.Owner != expectedSourceOwner && !item.IsPublic {
+			continue
+		}
 		sources = append(sources, lxSource{
 			ID: item.ID, Name: item.Name, Version: item.Version, Author: item.Author,
 			Description: item.Desc, Enabled: item.Enabled, Supported: item.Supported,
@@ -408,12 +399,12 @@ func (l *lxClient) importSource(ctx context.Context, u userIdentity, password st
 	var body any
 	if strings.TrimSpace(script) != "" {
 		path = "/api/custom-source/upload"
-		body = map[string]any{"filename": filename, "content": script, "type": "file", "username": sourceOwner(u), "allowUnsafeVM": unsafe}
+		body = map[string]any{"filename": filename, "content": script, "type": "file", "username": sourceScope, "allowUnsafeVM": unsafe}
 	} else {
 		path = "/api/custom-source/import"
-		body = map[string]any{"url": scriptURL, "username": sourceOwner(u), "allowUnsafeVM": unsafe}
+		body = map[string]any{"url": scriptURL, "username": sourceScope, "allowUnsafeVM": unsafe}
 	}
-	status, reply, err := l.doAs(ctx, http.MethodPost, path, nil, body, password, u.Name, u.LXToken)
+	status, reply, err := l.doAs(ctx, http.MethodPost, path, nil, body, password, "", "")
 	if err != nil {
 		return lxImportResult{}, err
 	}
@@ -447,8 +438,8 @@ func (l *lxClient) importSource(ctx context.Context, u userIdentity, password st
 }
 
 func (l *lxClient) toggleSource(ctx context.Context, u userIdentity, password, id string, enabled bool, unsafe bool) error {
-	body := map[string]any{"sourceId": id, "enabled": enabled, "username": sourceOwner(u), "allowUnsafeVM": unsafe}
-	status, reply, err := l.doAs(ctx, http.MethodPost, "/api/custom-source/toggle", nil, body, password, u.Name, u.LXToken)
+	body := map[string]any{"sourceId": id, "enabled": enabled, "username": sourceScope, "allowUnsafeVM": unsafe}
+	status, reply, err := l.doAs(ctx, http.MethodPost, "/api/custom-source/toggle", nil, body, password, "", "")
 	if err != nil {
 		return err
 	}

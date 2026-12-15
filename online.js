@@ -18,6 +18,7 @@
   const sourceList = $('lx-sources');
   const sourceAlert = $('lx-source-alert');
   const refreshButton = $('lx-source-refresh');
+  const adminPasswordInput = $('lx-admin-password');
   const importURL = $('lx-import-url');
   const importButton = $('lx-import');
   const uploadScript = $('lx-import-script');
@@ -73,6 +74,7 @@
       const error = new Error(data.message || `请求失败（HTTP ${response.status}）`);
       error.status = response.status;
       error.needsRelogin = Boolean(data.needsRelogin);
+      error.needsAdminPassword = Boolean(data.needsAdminPassword);
       if ((response.status === 401 || response.status === 409) && options.body?.target?.startsWith('speaker')) window.MiHome?.refreshState();
       throw error;
     }
@@ -81,13 +83,16 @@
 
   function explainSource(error) {
     explain(sourceAlert, error);
-    if (error?.needsRelogin) {
-      const button = element('button', 'lx-act', '退出并重新登录');
-      button.type = 'button';
-      button.style.marginLeft = '8px';
-      button.addEventListener('click', () => document.getElementById('app-logout')?.click());
-      sourceAlert.append(button);
+    if (error?.needsAdminPassword) adminPasswordInput?.focus();
+  }
+  function adminPassword() {
+    const password = adminPasswordInput?.value || '';
+    if (!password) {
+      const error = new Error('请先填写管理员密码。');
+      error.needsAdminPassword = true;
+      throw error;
     }
+    return password;
   }
 
   function explain(node, error) {
@@ -407,7 +412,7 @@ async function queueNextOnSpeaker(song, button) {
       const text = element('div', 'lx-source-text');
       const title = element('strong', '', [entry.name, entry.version ? `v${entry.version}` : ''].filter(Boolean).join(' '));
       const detail = element('small', '', [
-        entry.isPublic ? '公开源' : '我的音源', entry.author,
+        '公开源', entry.author,
         Array.isArray(entry.supported) && entry.supported.length ? `支持 ${entry.supported.join(' / ')}` : '',
         failed && entry.error ? entry.error : ''
       ].filter(Boolean).join(' · ') || (entry.enabled ? '已启用' : '未启用'));
@@ -531,7 +536,7 @@ async function queueNextOnSpeaker(song, button) {
     sourceBusy = true;
     refreshButton.disabled = true;
     try {
-      const data = await request('sources');
+      const data = await request('sources', { password: adminPasswordInput?.value || '' });
       const list = Array.isArray(data.sources) ? data.sources : [];
       renderSources(list);
       const enabled = list.filter((entry) => entry.enabled).length;
@@ -560,7 +565,7 @@ async function queueNextOnSpeaker(song, button) {
     button.disabled = true;
     try {
       await request('source/toggle', {
-        method: 'POST',
+        method: 'POST', password: adminPassword(),
         body: { id: entry.id, enabled: !entry.enabled, allowUnsafe: Boolean(entry.requireUnsafe) }
       });
       sourceAlert.textContent = entry.enabled ? `已停用：${entry.name}` : `已启用：${entry.name}`;
@@ -584,7 +589,7 @@ async function queueNextOnSpeaker(song, button) {
     importButton.textContent = '导入中';
     try {
       const data = await request('source/import', {
-        method: 'POST', body: { url }
+        method: 'POST', password: adminPassword(), body: { url }
       });
       importURL.value = '';
       sourceAlert.textContent = `已导入并启用 ${data.filename || data.id || '音源'}。`;
@@ -612,7 +617,7 @@ async function queueNextOnSpeaker(song, button) {
     try {
       const body = filename ? { script, filename } : { script };
       const data = await request('source/import', {
-        method: 'POST', body
+        method: 'POST', password: adminPassword(), body
       });
       if (onDone) onDone();
       sourceAlert.textContent = `已导入并启用 ${data.filename || data.id || filename || '音源'}。`;

@@ -102,7 +102,20 @@
   let voiceChanging = false;
   let account = { stage: 'signed_out', devices: [] };
   let me = null;
-  fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(d => { me = d?.user || null; window.dispatchEvent(new CustomEvent('tinggelizi-auth', { detail: me })); paint(); }).catch(() => {});
+  const loadMe = () => fetch('/api/auth/me').then(async r => {
+    const d = await r.json().catch(() => null);
+    if (!r.ok && d?.revoked) {
+      try { sessionStorage.setItem('tinggelizi-revoked', d.message || '洛雪账号已失效，已自动下线，请重新登录。'); } catch {}
+      location.reload();
+      return;
+    }
+    me = r.ok ? (d?.user || null) : null;
+    window.dispatchEvent(new CustomEvent('tinggelizi-auth', { detail: me })); paint();
+  }).catch(() => {});
+  loadMe();
+  // The server revalidates the lxserver account in the background;
+  // polling identity here surfaces an auto-logout without a refresh.
+  setInterval(loadMe, 30000);
   const accountChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tinggelizi-account') : null;
   let actionInFlight = false;
   let reading = false;
