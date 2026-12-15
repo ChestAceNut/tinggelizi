@@ -45,7 +45,7 @@
   function paintNav() {
     for (const b of typeButtons) b.setAttribute('aria-pressed', String(b.dataset.type === nav.type));
     for (const b of platforms) b.setAttribute('aria-pressed', String(b.dataset.source === nav.source));
-    query.placeholder = nav.type === 'singer' ? '搜索歌手名' : nav.type === 'album' ? '搜索专辑名' : '搜索歌名、歌手或专辑';
+    query.placeholder = nav.type === 'singer' ? '搜索歌手名' : nav.type === 'album' ? '搜索专辑名' : nav.type === 'playlist' ? '搜索歌单' : '搜索歌名、歌手或专辑';
   }
   function navSnapshot() { return { type: nav.type, source: nav.source, query: nav.query, page: nav.page }; }
   let nowName = '';
@@ -108,18 +108,20 @@
   }
 
   const mobileSongs = window.matchMedia('(max-width:680px)');
-  mobileSongs.addEventListener?.('change', () => { if (currentSongs.length) renderSongs(currentSongs); });
+  const renderedSongLists = new Map();
+  mobileSongs.addEventListener?.('change', () => {
+    for (const [target, saved] of renderedSongLists) if (target.isConnected) renderSongs(saved.list, target, saved.offset);
+  });
 
-  function renderSongs(list) {
-    window.tinggeliziMarquee?.cleanup(songs);
-    songs.className = 'lx-songs';
-    currentSongs = list;
-    playAll.hidden = list.length === 0;
-    empty.hidden = list.length > 0;
-    empty.textContent = '暂无结果';
-    songs.replaceChildren(...list.map((song, index) => {
+  function renderSongs(list, target = songs, offset = null) {
+    renderedSongLists.set(target, { list, offset });
+    window.tinggeliziMarquee?.cleanup(target);
+    target.className = target === songs ? 'lx-songs' : 'pl-detail-songs';
+    if (target === songs) currentSongs = list;
+    if (target === songs) { playAll.hidden = list.length === 0; empty.hidden = list.length > 0; empty.textContent = '暂无结果'; }
+    target.replaceChildren(...list.map((song, index) => {
       const item = element('li', 'lx-song');
-      const order = element('span', 'lx-index', String((nav.page - 1) * 20 + index + 1).padStart(2, '0'));
+      const order = element('span', 'lx-index', String((offset ?? (nav.page - 1) * 20) + index + 1).padStart(2, '0'));
       const text = element('div', 'lx-song-text');
       const titleLine = element('div', 'lx-title-line');
       const title = element('strong', 'lx-song-title song-marquee marquee-auto');
@@ -165,7 +167,16 @@
       next.title = '下一首';
       next.setAttribute('aria-label', `下一首播放：${song.name}`);
       next.addEventListener('click', () => document.body.dataset.output === 'speaker' ? queueNextOnSpeaker(song, next) : queueSongs([song], next, true));
-      actions.append(next, preview, push);
+      const fav = element('button', 'lx-act lx-fav', chartFavorites.has(song.id) ? '♥' : '♡');
+      fav.type = 'button'; fav.title = '收藏'; fav.setAttribute('aria-label', `收藏：${song.name}`);
+      fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
+      fav.addEventListener('click', () => {
+        const on = !chartFavorites.has(song.id);
+        fav.textContent = on ? '♥' : '♡'; fav.setAttribute('aria-pressed', String(on));
+        window.dispatchEvent(new CustomEvent('online-favorite', { detail: { favorite: on,
+          track: { name: song.name, singer: song.singer, album: song.album || '', searchId: song.id, cover: song.cover || '' } } }));
+      });
+      actions.append(next, preview, push, fav);
       item.addEventListener('click', (event) => {
         if (event.target.closest('button') || (window.tinggeliziIsTap && !window.tinggeliziIsTap(event))) return;
         // Mobile: only title/cover play; singer/album/blank row areas are inert.
@@ -237,7 +248,7 @@
       query.focus();
       return;
     }
-    if (nav.type === 'singer' || nav.type === 'album') return runEntitySearch(term, page, opts);
+    if (nav.type === 'singer' || nav.type === 'album' || nav.type === 'playlist') return runEntitySearch(term, page, opts);
     const token = ++searchSeq;
     searchButton.disabled = true;
     previousPage.disabled = true;
@@ -619,12 +630,14 @@ async function queueNextOnSpeaker(song, button) {
       const cell = element('li');
       const button = element('button', 'lx-entity');
       button.type = 'button';
-      button.setAttribute('aria-label', `打开${kind === 'singer' ? '歌手' : kind === 'album' ? '专辑' : '榜单'}：${item.name}`);
-      const entityTitle = element('strong', 'song-marquee marquee-auto');
-      if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(entityTitle, item.name); else entityTitle.textContent = item.name;
-      button.append(coverBox(item, kind === 'singer'),
-        entityTitle,
-        element('small', '', [item.singer, item.detail].filter(Boolean).join(' · ') || labels[nav.source] || ''));
+      button.setAttribute('aria-label', `打开${kind === 'singer' ? '歌手' : kind === 'album' ? '专辑' : kind === 'playlist' ? '歌单' : '榜单'}：${item.name}`);
+      const title = element('strong', 'song-marquee marquee-auto');
+      if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(title, item.name); else title.textContent = item.name;
+      const coverWrap = element('span', 'pl-cover-wrap');
+      coverWrap.append(coverBox(item, kind === 'singer'));
+      if (item.playCount) coverWrap.append(element('span', 'pl-plays', `▶ ${item.playCount}`));
+      button.append(coverWrap, title,
+        element('small', '', [item.singer, item.count ? `${item.count} 首` : '', kind === 'playlist' ? '' : item.detail].filter(Boolean).join(' · ') || labels[item.source || nav.source] || ''));
       button.addEventListener('click', () => openEntity(item, navSnapshot()));
       cell.append(button);
       return cell;
@@ -649,7 +662,7 @@ async function queueNextOnSpeaker(song, button) {
       renderEntities(items, nav.type);
       paintPagination();
       if (opts.scrollTop) scrollOnlineTop();
-      status.textContent = `第 ${nav.page} 页 · ${items.length} 个${nav.type === 'singer' ? '歌手' : '专辑'} · ${labels[nav.source] || nav.source}`;
+      status.textContent = `第 ${nav.page} 页 · ${items.length} 个${nav.type === 'singer' ? '歌手' : nav.type === 'album' ? '专辑' : '歌单'} · ${labels[nav.source] || nav.source}`;
     } catch (error) {
       if (token !== searchSeq) return;
       status.textContent = '搜索失败';
@@ -694,59 +707,106 @@ async function queueNextOnSpeaker(song, button) {
     }
   }
 
+  async function fetchEntitySongs(item, token) {
+    const path = item.kind === 'singer' ? 'artist' : item.kind === 'album' ? 'album' : item.kind === 'playlist' ? 'playlist' : 'chart';
+    if (item.kind !== 'playlist') {
+      const data = await request(`${path}?id=${encodeURIComponent(item.id)}`);
+      return { entity: data.artist || data.album || data.chart || item, list: Array.isArray(data.songs) ? data.songs : [] };
+    }
+    // Playlist detail page size varies by platform; gather pages
+    // (dedupe guards platforms ignoring page), paginate locally.
+    const seen = new Set(); const all = []; let entity = item;
+    for (let page = 1; page <= 10; page++) {
+      const data = await request(`playlist?id=${encodeURIComponent(item.id)}&page=${page}`);
+      if (token !== undefined && token !== searchSeq && token !== plSeq) return null;
+      entity = data.playlist || entity;
+      const list = Array.isArray(data.songs) ? data.songs : [];
+      let added = 0;
+      for (const song of list) if (song.id && !seen.has(song.id)) { seen.add(song.id); all.push(song); added++; }
+      if (!data.hasMore || !added) break;
+    }
+    return { entity, list: all };
+  }
+
+  function renderDetailInto(box, item, entity, list, backLabel, onBack) {
+    const back = element('button', 'lx-back', backLabel);
+    back.type = 'button';
+    back.addEventListener('click', onBack);
+    const head = element('div', 'lx-detail-head');
+    const meta = element('div', 'lx-detail-meta');
+    const title = element('h3', 'song-marquee marquee-auto');
+    if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(title, entity.name); else title.textContent = entity.name;
+    meta.append(title);
+    const sub = [entity.singer, `${list.length} 首`, entity.playCount ? `▶ ${entity.playCount}` : '', entity.detail]
+      .filter(Boolean).join(' · ');
+    meta.append(element('p', '', sub));
+    const actions = element('div', 'lx-detail-actions');
+    const playLocal = element('button', 'lx-act lx-act-primary', '▶ 播放全部');
+    playLocal.type = 'button';
+    playLocal.addEventListener('click', () => queueSongs(list.slice(), playLocal));
+    const playSpeaker = element('button', 'lx-act', '推送小爱播放全部');
+    playSpeaker.type = 'button';
+    playSpeaker.addEventListener('click', () => pushAllSpeaker(list, playSpeaker));
+    actions.append(playLocal, playSpeaker);
+    meta.append(actions);
+    head.append(coverBox(entity, item.kind === 'singer'), meta);
+    const songsBox = element('ul', 'pl-detail-songs');
+    const pager = element('nav', 'lx-pagination pl-pagination');
+    pager.setAttribute('aria-label', '详情分页');
+    const prev = element('button', 'lx-act', '上一页'); prev.type = 'button';
+    const label = element('span', '');
+    const next = element('button', 'lx-act', '下一页'); next.type = 'button';
+    pager.append(prev, label, next);
+    let page = 1;
+    const pageSize = 20;
+    const paint = () => {
+      const pages = Math.max(1, Math.ceil(list.length / pageSize));
+      page = Math.min(Math.max(1, page), pages);
+      renderSongs(list.slice((page - 1) * pageSize, page * pageSize), songsBox, (page - 1) * pageSize);
+      pager.hidden = list.length <= pageSize;
+      label.textContent = `第 ${page} / ${pages} 页`;
+      prev.disabled = page <= 1; next.disabled = page >= pages;
+    };
+    prev.addEventListener('click', () => { page--; paint(); box.scrollIntoView({ block: 'start' }); });
+    next.addEventListener('click', () => { page++; paint(); box.scrollIntoView({ block: 'start' }); });
+    box.replaceChildren(back, head, songsBox, pager);
+    box.hidden = false;
+    paint();
+    if (!list.length) songsBox.replaceChildren(element('li', 'lx-empty', '暂无歌曲'));
+  }
+
   async function openEntity(item, returnTo) {
     const token = ++searchSeq;
     status.textContent = '加载中…';
     searchAlert.textContent = '';
-    const path = item.kind === 'singer' ? 'artist' : item.kind === 'album' ? 'album' : 'chart';
     try {
-      const data = await request(`${path}?id=${encodeURIComponent(item.id)}`);
-      if (token !== searchSeq) return;
-      const entity = data.artist || data.album || data.chart || item;
+      const result = await fetchEntitySongs(item, token);
+      if (!result || token !== searchSeq) return;
+      const { entity, list } = result;
       nav.detail = { kind: item.kind, entity };
       nav.returnTo = returnTo || null;
-      if (item.kind === 'singer' || item.kind === 'album') {
-        // Detail content and type tab must agree (SSOT): opening a
-        // singer/album from anywhere selects that type tab.
+      if (item.kind === 'singer' || item.kind === 'album' || item.kind === 'playlist') {
         nav.type = item.kind;
+        if (item.source && labels[item.source]) nav.source = item.source;
         query.value = entity.name || item.name || query.value;
         paintNav();
       }
-      const list = Array.isArray(data.songs) ? data.songs : [];
-      const back = element('button', 'lx-back', item.kind === 'chart' ? '← 返回排行榜' : nav.returnTo?.type === 'song' ? '← 返回歌曲搜索' : '← 返回搜索结果');
-      back.type = 'button';
-      back.addEventListener('click', goBackFromDetail);
-      const head = element('div', 'lx-detail-head');
-      const meta = element('div', 'lx-detail-meta');
-      meta.append(element('h3', '', entity.name));
-      const sub = [entity.singer, item.kind === 'singer' ? `热门歌曲 ${list.length} 首` : `${list.length} 首`, entity.detail]
-        .filter(Boolean).join(' · ');
-      meta.append(element('p', '', sub));
-      const actions = element('div', 'lx-detail-actions');
-      const playLocal = element('button', 'lx-act lx-act-primary', '▶ 播放全部');
-      playLocal.type = 'button';
-      playLocal.addEventListener('click', () => queueSongs(list.slice(), playLocal));
-      const playSpeaker = element('button', 'lx-act', '推送小爱播放全部');
-      playSpeaker.type = 'button';
-      playSpeaker.addEventListener('click', () => pushAllSpeaker(list, playSpeaker));
-      actions.append(playLocal, playSpeaker);
-      meta.append(actions);
-      head.append(coverBox(entity, item.kind === 'singer'), meta);
-      detailBox.replaceChildren(back, head);
-      detailBox.hidden = false;
+      renderDetailInto(detailBox, item, entity, list,
+        item.kind === 'chart' ? '← 返回排行榜' : nav.returnTo?.type === 'song' ? '← 返回歌曲搜索' : '← 返回搜索结果',
+        goBackFromDetail);
+      songs.replaceChildren();
+      empty.hidden = true;
       nav.page = 1;
       nav.query = '';
       pagination.hidden = true;
-      renderSongs(list);
-      empty.textContent = '暂无歌曲';
-      status.textContent = `${entity.name} · ${list.length} 首 · ${labels[nav.source] || nav.source}`;
+      playAll.hidden = true;
+      status.textContent = `${entity.name} · ${list.length} 首 · ${labels[entity.source || nav.source] || ''}`;
     } catch (error) {
       if (token !== searchSeq) return;
       status.textContent = '加载失败';
       explain(searchAlert, error);
     }
   }
-
 
   // ===== 排行榜：LX 布局（平台下拉 + 左榜单 + 右歌曲表分页） =====
   const chartEls = {
@@ -1004,6 +1064,156 @@ async function queueNextOnSpeaker(song, button) {
   chartEls.playAll.addEventListener('click', () => queueSongs(chartSongs.slice(), chartEls.playAll));
   chartEls.pushAll.addEventListener('click', () => pushAllSpeaker(chartSongs.slice(), chartEls.pushAll));
 
+
+  // ===== 歌单页：平台 / 分类 / 排序 / 搜索 / 卡片 =====
+  const plEls = {
+    platforms: $('pl-platforms'), tag: $('pl-tag'), sorts: $('pl-sorts'),
+    query: $('pl-query'), search: $('pl-search'), alert: $('pl-alert'),
+    browse: $('pl-browse'), hero: $('pl-hero'), grid: $('pl-grid'), empty: $('pl-empty'),
+    pagination: $('pl-pagination'), page: $('pl-page'), prev: $('pl-prev'), next: $('pl-next'),
+    detail: $('pl-detail')
+  };
+  // SSOT for the playlist page; controls are derived by paintPlaylistControls().
+  const pl = { source: 'tx', tag: '', sort: '', q: '', page: 1, hasMore: false, total: 0, tags: [], sorts: [], loaded: false, tagsFor: '' };
+  let plSeq = 0;
+  for (const [id, label] of [['tx', 'QQ'], ['wy', '网易云'], ['kg', '酷狗'], ['kw', '酷我'], ['mg', '咪咕']]) {
+    const button = element('button', '', label);
+    button.type = 'button'; button.dataset.source = id;
+    button.addEventListener('click', () => {
+      if (pl.source === id) return;
+      pl.source = id; pl.tag = ''; pl.sort = ''; pl.q = ''; plEls.query.value = '';
+      loadPlaylists(1, true);
+    });
+    plEls.platforms.append(button);
+  }
+  function paintPlaylistControls() {
+    for (const b of plEls.platforms.children) b.setAttribute('aria-pressed', String(b.dataset.source === pl.source));
+    plEls.sorts.replaceChildren(...pl.sorts.map((sort) => {
+      const button = element('button', '', sort.name);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(String(sort.id) === pl.sort));
+      button.addEventListener('click', () => { pl.sort = String(sort.id); pl.q = ''; plEls.query.value = ''; loadPlaylists(1); });
+      return button;
+    }));
+    const current = plEls.tag.value;
+    plEls.tag.replaceChildren(new Option('全部分类', ''),
+      ...pl.tags.map((tag) => new Option(tag.name, String(tag.id))));
+    plEls.tag.value = [...plEls.tag.options].some((o) => o.value === pl.tag) ? pl.tag : '';
+    if (current !== plEls.tag.value && pl.tag) pl.tag = plEls.tag.value;
+  }
+  plEls.tag.addEventListener('change', () => { pl.tag = plEls.tag.value; pl.q = ''; plEls.query.value = ''; loadPlaylists(1); });
+  const runPlaylistSearch = () => { pl.q = plEls.query.value.trim(); loadPlaylists(1); };
+  plEls.search.addEventListener('click', runPlaylistSearch);
+  plEls.query.addEventListener('keydown', (event) => { if (event.key === 'Enter') runPlaylistSearch(); });
+  plEls.prev.addEventListener('click', () => { if (pl.page > 1) loadPlaylists(pl.page - 1); });
+  plEls.next.addEventListener('click', () => { if (pl.hasMore) loadPlaylists(pl.page + 1); });
+
+  function playlistCard(item, hero = false) {
+    const button = element('button', hero ? 'pl-hero-card' : 'pl-item');
+    button.type = 'button';
+    button.setAttribute('aria-label', `打开歌单：${item.name}`);
+    const coverWrap = element('span', 'pl-cover-wrap');
+    coverWrap.append(coverBox(item));
+    if (!hero && item.playCount) coverWrap.append(element('span', 'pl-plays', `▶ ${item.playCount}`));
+    if (!hero) coverWrap.append(element('span', 'pl-src', labels[item.source || pl.source] || ''));
+    const title = element('strong', 'song-marquee marquee-auto');
+    if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(title, item.name); else title.textContent = item.name;
+    if (hero) {
+      const meta = element('span', 'pl-hero-meta');
+      meta.append(element('small', '', `${labels[item.source || pl.source] || ''} · 精选歌单`), title,
+        element('span', '', [item.singer, item.count ? `${item.count} 首` : '', item.playCount ? `▶ ${item.playCount}` : ''].filter(Boolean).join(' · ')),
+        element('span', 'pl-hero-go', '查看并播放'));
+      button.append(coverWrap, meta);
+    } else {
+      button.append(coverWrap, title,
+        element('small', '', [item.singer, item.count ? `${item.count} 首` : ''].filter(Boolean).join(' · ') || labels[item.source || pl.source] || ''));
+    }
+    button.addEventListener('click', () => openPlaylistDetail(item));
+    return button;
+  }
+
+  async function loadPlaylists(page = 1, reloadTags = false) {
+    const token = ++plSeq;
+    pl.page = page;
+    plEls.detail.hidden = true;
+    plEls.browse.hidden = false;
+    plEls.empty.hidden = false;
+    plEls.empty.textContent = '正在加载歌单…';
+    plEls.alert.textContent = '';
+    try {
+      if (reloadTags || pl.tagsFor !== pl.source) {
+        const meta = await request(`playlist-tags?source=${encodeURIComponent(pl.source)}`).catch(() => ({ tags: [], sorts: [] }));
+        if (token !== plSeq) return;
+        pl.tags = Array.isArray(meta.tags) ? meta.tags : [];
+        pl.sorts = Array.isArray(meta.sorts) && meta.sorts.length ? meta.sorts : [{ id: 'hot', name: '最热' }];
+        pl.tagsFor = pl.source;
+        if (!pl.sorts.some((sort) => String(sort.id) === pl.sort)) {
+          const preferred = pl.sorts.find((sort) => sort.name === '推荐') || pl.sorts.find((sort) => sort.name === '最热') || pl.sorts[0];
+          pl.sort = String(preferred.id);
+        }
+      }
+      paintPlaylistControls();
+      const params = new URLSearchParams({ source: pl.source, page: String(page) });
+      if (pl.q) params.set('q', pl.q);
+      else { params.set('sort', pl.sort); if (pl.tag) params.set('tag', pl.tag); }
+      const data = await request(`playlists?${params}`);
+      if (token !== plSeq) return;
+      const items = Array.isArray(data.items) ? data.items : [];
+      pl.loaded = true;
+      pl.page = Math.max(1, Number(data.page) || page);
+      pl.total = Number(data.total) || 0;
+      pl.hasMore = Boolean(data.hasMore);
+      const heroItem = page === 1 && !pl.q && items.length > 6 ? items[0] : null;
+      plEls.hero.hidden = !heroItem;
+      plEls.hero.replaceChildren(...(heroItem ? [playlistCard(heroItem, true)] : []));
+      const gridItems = heroItem ? items.slice(1) : items;
+      window.tinggeliziMarquee?.cleanup(plEls.grid);
+      plEls.grid.replaceChildren(...gridItems.map((item) => {
+        const li = element('li');
+        li.append(playlistCard(item));
+        return li;
+      }));
+      plEls.empty.hidden = items.length > 0;
+      if (!items.length) plEls.empty.textContent = '暂无歌单';
+      plEls.pagination.hidden = !(pl.page > 1 || pl.hasMore);
+      plEls.page.textContent = `第 ${pl.page} 页`;
+      plEls.prev.disabled = pl.page <= 1;
+      plEls.next.disabled = !pl.hasMore;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } catch (error) {
+      if (token !== plSeq) return;
+      plEls.empty.hidden = false;
+      plEls.empty.textContent = '歌单不可用';
+      explain(plEls.alert, error);
+    }
+  }
+
+  async function openPlaylistDetail(item) {
+    const token = ++plSeq;
+    plEls.alert.textContent = '';
+    plEls.browse.hidden = true;
+    plEls.detail.hidden = false;
+    plEls.detail.replaceChildren(element('p', 'lx-empty', '正在加载歌单…'));
+    try {
+      const result = await fetchEntitySongs(item, token);
+      if (!result || token !== plSeq) return;
+      renderDetailInto(plEls.detail, item, result.entity, result.list, '← 返回歌单', () => {
+        plEls.detail.hidden = true;
+        plEls.browse.hidden = false;
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      });
+    } catch (error) {
+      if (token !== plSeq) return;
+      plEls.detail.replaceChildren(element('p', 'lx-empty', '加载失败'));
+      explain(plEls.alert, error);
+    }
+  }
+  window.addEventListener('playlists-open', () => {
+    loadBase();
+    if (!pl.loaded) loadPlaylists(1, true);
+  });
+  if (location.hash === '#playlists') loadPlaylists(1, true);
+
   // Favorites row click in speaker output: reuse pushSong so the
   // deviceId/notice/queue handling stays in one place.
   window.addEventListener('online-push', (event) => {
@@ -1048,7 +1258,7 @@ async function queueNextOnSpeaker(song, button) {
   const startCharts = location.hash === '#charts';
   if (startCharts) loadChartBoards();
   try {
-    const saved = startCharts ? null : JSON.parse(localStorage.getItem(searchStorageKey) || 'null');
+    const saved = (startCharts || location.hash === '#playlists') ? null : JSON.parse(localStorage.getItem(searchStorageKey) || 'null');
     if (saved && typeof saved.term === 'string' && saved.term.trim() && labels[saved.source]) {
       query.value = saved.term.trim().slice(0, 120);
       nav.source = saved.source;

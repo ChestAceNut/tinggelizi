@@ -148,7 +148,7 @@ func (l *lxClient) searchPage(ctx context.Context, name, source string, limit, p
 	return l.searchType(ctx, name, source, "song", limit, page)
 }
 
-// searchType covers lxserver's song/singer/album search (type parameter).
+// searchType covers lxserver's song/singer/album/playlist search (type parameter).
 func (l *lxClient) searchType(ctx context.Context, name, source, kind string, limit, page int) ([]json.RawMessage, error) {
 	list, _, _, err := l.searchTypeMeta(ctx, name, source, kind, limit, page)
 	return list, err
@@ -215,6 +215,29 @@ func (l *lxClient) artistSongs(ctx context.Context, id, source string) ([]json.R
 func (l *lxClient) albumSongs(ctx context.Context, id, source string) (map[string]json.RawMessage, []json.RawMessage, error) {
 	list, meta, err := l.getList(ctx, "/api/music/albumSongs", url.Values{"id": {id}, "source": {source}})
 	return meta, list, err
+}
+
+func (l *lxClient) songListTags(ctx context.Context, source string) (map[string]json.RawMessage, error) {
+	_, meta, err := l.getList(ctx, "/api/music/songList/tags", url.Values{"source": {source}})
+	return meta, err
+}
+
+func (l *lxClient) songList(ctx context.Context, source, sortID, tagID string, page int) ([]json.RawMessage, map[string]json.RawMessage, error) {
+	return l.getList(ctx, "/api/music/songList/list", url.Values{
+		"source": {source}, "sortId": {sortID}, "tagId": {tagID}, "page": {strconv.Itoa(page)},
+	})
+}
+
+func (l *lxClient) songListSearch(ctx context.Context, source, text string, page int) ([]json.RawMessage, map[string]json.RawMessage, error) {
+	return l.getList(ctx, "/api/music/songList/search", url.Values{
+		"source": {source}, "text": {text}, "page": {strconv.Itoa(page)},
+	})
+}
+
+func (l *lxClient) songListDetail(ctx context.Context, source, id string, page int) ([]json.RawMessage, map[string]json.RawMessage, error) {
+	return l.getList(ctx, "/api/music/songList/detail", url.Values{
+		"source": {source}, "id": {id}, "page": {strconv.Itoa(page)},
+	})
 }
 
 func (l *lxClient) chartBoards(ctx context.Context, source string) ([]json.RawMessage, error) {
