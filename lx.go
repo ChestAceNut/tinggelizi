@@ -54,6 +54,8 @@ type lxSource struct {
 	Status        string   `json:"status,omitempty"`
 	Error         string   `json:"error,omitempty"`
 	RequireUnsafe bool     `json:"requireUnsafe,omitempty"`
+	Owner         string   `json:"owner,omitempty"`
+	IsPublic      bool     `json:"isPublic,omitempty"`
 }
 
 type lxImportResult struct {
@@ -374,6 +376,8 @@ func (l *lxClient) sources(ctx context.Context, u userIdentity, password string)
 		Status    string   `json:"status"`
 		Error     string   `json:"error"`
 		RequireVM bool     `json:"requireUnsafe"`
+		Owner     string   `json:"owner"`
+		IsPublic  bool     `json:"isPublic"`
 	}
 	if json.Unmarshal(body, &raw) != nil {
 		return nil, errors.New("LX source list is not valid JSON")
@@ -384,6 +388,7 @@ func (l *lxClient) sources(ctx context.Context, u userIdentity, password string)
 			ID: item.ID, Name: item.Name, Version: item.Version, Author: item.Author,
 			Description: item.Desc, Enabled: item.Enabled, Supported: item.Supported,
 			Status: item.Status, Error: item.Error, RequireUnsafe: item.RequireVM,
+			Owner: item.Owner, IsPublic: item.IsPublic,
 		})
 	}
 	return sources, nil

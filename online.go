@@ -981,9 +981,31 @@ func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": true, "id": result.ID, "filename": result.Filename, "supported": result.Supported,
-	})
+	// lxserver stores uploads disabled; enable and read back so success here
+	// means the source is actually visible and usable for this user.
+	if result.ID == "" {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"message": "洛雪未返回音源 ID，上传未生效。"})
+		return
+	}
+	if err := a.lxClient().toggleSource(r.Context(), u, a.sourcePassword(r, u), result.ID, true, input.Unsafe && u.Admin); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"message": "音源已上传但启用失败：" + err.Error(), "id": result.ID})
+		return
+	}
+	list, err := a.lxClient().sources(r.Context(), u, a.sourcePassword(r, u))
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"message": "音源已上传但回查失败：" + err.Error(), "id": result.ID})
+		return
+	}
+	for _, item := range list {
+		if item.ID == result.ID && item.Enabled {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true, "id": result.ID, "filename": result.Filename, "supported": result.Supported,
+				"enabled": true, "owner": item.Owner, "isPublic": item.IsPublic,
+			})
+			return
+		}
+	}
+	writeJSON(w, http.StatusBadGateway, map[string]any{"message": "洛雪列表中未找到已启用的该音源，上传未生效。", "id": result.ID})
 }
 
 func (a *app) toggleSource(w http.ResponseWriter, r *http.Request) {

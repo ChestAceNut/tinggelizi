@@ -407,7 +407,7 @@ async function queueNextOnSpeaker(song, button) {
       const text = element('div', 'lx-source-text');
       const title = element('strong', '', [entry.name, entry.version ? `v${entry.version}` : ''].filter(Boolean).join(' '));
       const detail = element('small', '', [
-        entry.author,
+        entry.isPublic ? '公开源' : '我的音源', entry.author,
         Array.isArray(entry.supported) && entry.supported.length ? `支持 ${entry.supported.join(' / ')}` : '',
         failed && entry.error ? entry.error : ''
       ].filter(Boolean).join(' · ') || (entry.enabled ? '已启用' : '未启用'));
@@ -587,7 +587,7 @@ async function queueNextOnSpeaker(song, button) {
         method: 'POST', body: { url }
       });
       importURL.value = '';
-      sourceAlert.textContent = `已导入 ${data.filename || data.id || '音源'}。`;
+      sourceAlert.textContent = `已导入并启用 ${data.filename || data.id || '音源'}。`;
       await loadSources();
     } catch (error) {
       explainSource(error);
@@ -615,7 +615,7 @@ async function queueNextOnSpeaker(song, button) {
         method: 'POST', body
       });
       if (onDone) onDone();
-      sourceAlert.textContent = `已导入 ${data.filename || data.id || filename || '音源'}。`;
+      sourceAlert.textContent = `已导入并启用 ${data.filename || data.id || filename || '音源'}。`;
       await loadSources();
       return true;
     } catch (error) {
