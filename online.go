@@ -326,18 +326,169 @@ func parsePositiveInt(raw string) (int, error) {
 	return value, nil
 }
 
+func queueItemForEntry(entry songEntry, quality string) queueItem {
+	title := entry.song.Name
+	if strings.TrimSpace(entry.song.Singer) != "" {
+		title += " - " + entry.song.Singer
+	}
+	return queueItem{
+		QueueID: randomHex(8), AudioID: "lx" + entry.song.ID, Title: title,
+		Name: entry.song.Name, Artist: entry.song.Singer, Album: entry.song.Album,
+		Cover: "/api/mihome/cover?id=" + entry.song.ID, Duration: entry.duration,
+		SongID: entry.song.ID, Raw: entry.raw, Quality: quality, Status: "pending",
+	}
+}
+
+// playSpeakerAll enqueues the whole list in one request, in FIFO order,
+// before resolving anything. Only the first playable song is resolved and
+// dispatched now; the rest stay pending and resolve on advance, so a
+// 332-song artist push is one request instead of 332 sequential ones
+// (the second of which used to collide with a status poll's lock and
+// abort the batch with 409 after a single song).
+func (a *app) playSpeakerAll(w http.ResponseWriter, r *http.Request, user userIdentity, ids []string, quality, deviceID string) {
+	if len(ids) == 0 || len(ids) > 1000 {
+		rejected(w, http.StatusBadRequest, "歌曲列表无效。")
+		return
+	}
+	entries := make([]songEntry, 0, len(ids))
+	missing := 0
+	for _, id := range ids {
+		if entry, ok := a.takeSong(id); ok {
+			entries = append(entries, entry)
+		} else {
+			missing++
+		}
+	}
+	if len(entries) == 0 {
+		rejected(w, http.StatusNotFound, "搜索结果已过期，请重新搜索。")
+		return
+	}
+	s := a.targetSession(r.Context(), user, deviceID)
+	s.mu.Lock()
+	if s.state.Selected != deviceID {
+		s.selectSpeaker(deviceID)
+	}
+	auth, device := s.auth, s.state.Selected
+	if auth == nil {
+		s.mu.Unlock()
+		rejected(w, http.StatusUnauthorized, "请先登录米家。")
+		return
+	}
+	// Replace the queue atomically: stop the old watcher so it cannot
+	// advance into the new list, fence in-flight single-song pushes,
+	// and publish every song as pending before any resolution starts.
+	s.stopQueueWatcher()
+	s.selectionGeneration++
+	generation := s.selectionGeneration
+	items := make([]queueItem, len(entries))
+	for i, entry := range entries {
+		items[i] = queueItemForEntry(entry, quality)
+	}
+	s.speakerQueue = items
+	s.speakerIndex = 0
+	s.speakerAudioID = ""
+	s.speakerDispatchAt = time.Time{}
+	s.speakerQueueStopped, s.speakerQueueFinished = false, false
+	s.queueMessage = "已加入 " + strconv.Itoa(len(items)) + " 首，正在解析第一首"
+	s.mu.Unlock()
+
+	failed := missing
+	dispatchAttempts := 0
+	for index, entry := range entries {
+		address, duration, err := a.resolveQueueEntry(r.Context(), entry, quality)
+		if err != nil {
+			failed++
+			s.updateQueueItem(items[index].QueueID, func(q *queueItem) {
+				q.Status = "failed"
+				q.ResolveErr = "解析失败，点重试"
+			})
+			continue
+		}
+		item := items[index]
+		item.URL, item.Duration, item.Status = address, duration, "ready"
+		s.mu.Lock()
+		if s.auth != auth || s.state.Selected != device || s.selectionGeneration != generation ||
+			index >= len(s.speakerQueue) || s.speakerQueue[index].QueueID != item.QueueID {
+			s.mu.Unlock()
+			rejected(w, http.StatusConflict, "音箱选择已变化，请重试。")
+			return
+		}
+		s.speakerQueue[index].URL = address
+		s.speakerQueue[index].Duration = duration
+		s.speakerQueue[index].Status = "ready"
+		s.speakerQueue[index].ResolveErr = ""
+		dispatchAttempts++
+		err = a.dispatchSpeakerQueueLocked(r.Context(), s, auth, device, []queueItem{item})
+		if err == nil {
+			s.speakerIndex = index
+			s.speakerAudioID = item.AudioID
+			s.speakerDispatchAt = time.Now()
+			s.speakerQueueStopped, s.speakerQueueFinished = false, false
+			s.queueMessage = "已推送 " + strconv.Itoa(len(items)) + " 首到小爱"
+			a.startQueueWatcherLocked(s)
+			a.rememberRemote(item.AudioID, item.Title)
+			a.rememberRemoteSong(item.AudioID, item.SongID)
+			payload := s.speakerQueuePayload()
+			s.mu.Unlock()
+			payload["ok"] = true
+			payload["target"] = "speaker-all"
+			payload["title"] = item.Title
+			payload["name"] = item.Name
+			payload["singer"] = item.Artist
+			payload["lyricId"] = item.SongID
+			payload["queued"] = len(items) - index - 1
+			payload["failed"] = failed
+			writeJSON(w, http.StatusOK, payload)
+			return
+		}
+		if errors.Is(err, errExpired) {
+			if s.auth == auth && a.expireSession(r.Context(), s) {
+				s.mu.Unlock()
+				rejected(w, http.StatusServiceUnavailable, retryAfterRefresh)
+			} else {
+				s.mu.Unlock()
+				rejected(w, http.StatusUnauthorized, expiredMessage)
+			}
+			return
+		}
+		s.speakerQueue[index].Status = "failed"
+		s.speakerQueue[index].ResolveErr = "推送失败，点重试"
+		s.mu.Unlock()
+		failed++
+		if dispatchAttempts >= 3 {
+			break
+		}
+	}
+	// Nothing dispatched, but the full queue is retained so the user can
+	// retry any song from the playlist instead of losing the batch.
+	s.mu.Lock()
+	if s.selectionGeneration == generation {
+		s.speakerQueueStopped = true
+		s.queueMessage = "已加入 " + strconv.Itoa(len(items)) + " 首，前面的歌曲解析/推送失败，可在播放列表点重试"
+	}
+	payload := s.speakerQueuePayload()
+	s.mu.Unlock()
+	payload["ok"] = false
+	payload["target"] = "speaker-all"
+	payload["queued"] = len(items)
+	payload["failed"] = failed
+	payload["message"] = "已加入 " + strconv.Itoa(len(items)) + " 首，但前面的歌曲解析/推送失败，可在播放列表点重试。"
+	writeJSON(w, http.StatusOK, payload)
+}
+
 func (a *app) playSong(w http.ResponseWriter, r *http.Request) {
 	user, ok := a.requireUser(w, r)
 	if !ok {
 		return
 	}
 	var input struct {
-		ID       string `json:"id"`
-		Target   string `json:"target"`
-		Quality  string `json:"quality"`
-		DeviceID string `json:"deviceId,omitempty"`
+		ID       string   `json:"id"`
+		IDs      []string `json:"ids,omitempty"`
+		Target   string   `json:"target"`
+		Quality  string   `json:"quality"`
+		DeviceID string   `json:"deviceId,omitempty"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
 		rejected(w, http.StatusBadRequest, "歌曲参数无效。")
@@ -346,7 +497,7 @@ func (a *app) playSong(w http.ResponseWriter, r *http.Request) {
 	if input.Target == "" {
 		input.Target = "local"
 	}
-	if input.Target != "local" && input.Target != "speaker" && input.Target != "speaker-next" && input.Target != "speaker-append" {
+	if input.Target != "local" && input.Target != "speaker" && input.Target != "speaker-next" && input.Target != "speaker-append" && input.Target != "speaker-all" {
 		rejected(w, http.StatusBadRequest, "播放目标只能是本机、音箱或音箱下一首。")
 		return
 	}
@@ -372,6 +523,10 @@ func (a *app) playSong(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if input.Target == "speaker-all" {
+		a.playSpeakerAll(w, r, user, input.IDs, input.Quality, input.DeviceID)
+		return
+	}
 	entry, ok := a.takeSong(input.ID)
 	if !ok {
 		rejected(w, http.StatusNotFound, "搜索结果已过期，请重新搜索。")
@@ -395,10 +550,10 @@ func (a *app) playSong(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s := a.targetSession(r.Context(), user, input.DeviceID)
-	if !s.mu.TryLock() {
-		rejected(w, http.StatusConflict, "正在处理，请稍后再试。")
-		return
-	}
+	// Wait for an in-flight status poll instead of failing with 409:
+	// polls hold s.mu across Xiaomi HTTP calls, and a push landing in
+	// that window is normal, not a conflict.
+	s.mu.Lock()
 	if s.state.Selected != input.DeviceID {
 		// canAccess + binding already authorize this device; the owner
 		// session's device list may be stale/empty after a restart.

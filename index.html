@@ -918,6 +918,7 @@ img,svg,video { max-width:100%; }
             <div class="lx-import">
               <h3>添加自定义音源</h3>
               <div class="lx-import-row"><input id="lx-import-url" placeholder="音源脚本 URL" aria-label="音源脚本 URL"><button type="button" class="lx-act lx-act-primary" id="lx-import">导入</button></div>
+              <div class="lx-file-row"><button type="button" class="lx-act" id="lx-file-button">上传 .js 文件</button><span id="lx-file-name">未选择文件 · 最大 512 KB</span><input id="lx-import-file" type="file" accept=".js,text/javascript,application/javascript" aria-label="选择音源脚本文件" hidden></div>
               <details class="lx-paste"><summary>或粘贴脚本内容</summary><textarea id="lx-import-script" placeholder="粘贴完整 .js 音源脚本" aria-label="音源脚本内容"></textarea><button type="button" class="lx-act" id="lx-upload">识别并导入</button></details>
             </div>
           </div>
@@ -1677,7 +1678,7 @@ img,svg,video { max-width:100%; }
       for (const id of state.queue) {
         const track = library.get(id);
         if (!track) continue;
-        entries.push({ kind: 'local', id, name: track.name, artist: track.artist, album: track.album, cover: track.cover || '', art: track.art, seconds: track.seconds, resolving: track.resolving, failed: track.failed, current: state.output === 'local' && id === state.current });
+        entries.push({ kind: 'local', id, name: track.name, artist: track.artist, album: track.album, cover: track.cover || '', art: track.art, seconds: track.seconds, resolving: track.resolving, pendingResolve: track.pendingResolve, failed: track.failed, current: state.output === 'local' && id === state.current });
       }
       return entries;
     }
@@ -1753,7 +1754,7 @@ img,svg,video { max-width:100%; }
           button.append(cover(entry), textBlock(entry, 'queue'),
             ...(statusText && !entry.current ? [] : [el('span', 'queue-output', entry.kind === 'speaker' ? (entry.current ? '小爱 · 播放中' : '小爱待播') : (entry.current ? '本机 · 播放中' : '本机'))]),
             ...(statusText ? [el('span', `queue-status ${entry.status}`, statusText)] : []),
-            el('span', 'numeric', entry.resolving ? '准备中' : entry.failed ? '不可用' : time(entry.seconds)));
+            el('span', 'numeric', entry.resolving ? '解析中' : entry.failed ? '不可用' : entry.pendingResolve ? '待解析' : time(entry.seconds)));
           button.addEventListener('click', () => playUnifiedEntry(entry));
           item.append(button);
           if (withRemove && !entry.current) {
@@ -1854,6 +1855,17 @@ img,svg,video { max-width:100%; }
       const track = positionOf();
       if (!track.id && !speakerMode()) { toast('请先选择歌曲'); return; }
       if (track.resolving) { toast('正在获取播放地址'); return; }
+      if (!speakerMode() && track.searchId && !track.url) {
+        // Resolve on demand: only the current song is fetched, the rest
+        // of a play-all queue stays pending until advance reaches it.
+        track.failed = false;
+        track.pendingResolve = false;
+        track.resolving = true;
+        renderQueue();
+        window.dispatchEvent(new CustomEvent('online-resolve-needed', { detail: { queueId: track.id, searchId: track.searchId } }));
+        toast('正在获取播放地址');
+        return;
+      }
       if (track.failed) { toast('解析失败'); return; }
       media.loop = false;
       if (track.seconds > 0 && state.position >= track.seconds - .04) state.position = 0;
@@ -2008,6 +2020,24 @@ img,svg,video { max-width:100%; }
       state.optimisticQueue.push(detail);
       renderQueue();
     });
+    window.addEventListener('speaker-queue-optimistic-all', (event) => {
+      const detail = event.detail || {};
+      if (!Array.isArray(detail.tracks) || !state.speaker || detail.selectedDevice !== state.speaker.id) return;
+      // Push-all replaces the speaker queue; show the full batch at once
+      // so the badge counts every song before the server responds.
+      state.speakerQueue = [];
+      state.speakerQueueIndex = -1;
+      state.queueFinished = false;
+      state.queueStopped = false;
+      state.optimisticQueue = detail.tracks;
+      renderQueue();
+    });
+    window.addEventListener('speaker-queue-optimistic-clear', (event) => {
+      if (!state.speaker || event.detail?.selectedDevice !== state.speaker.id) return;
+      state.optimisticQueue = [];
+      renderQueue();
+      window.MiHome?.refreshPlayback();
+    });
     window.addEventListener('mihome-track-pushed', (event) => {
       if (!state.speaker || event.detail?.selectedDevice !== state.speaker.id) return;
       if (!applySpeakerQueue(event.detail)) return;
@@ -2034,7 +2064,8 @@ img,svg,video { max-width:100%; }
         library.set(id, {
           id, name: item.name || '在线音乐', artist: item.singer || '在线音源',
           album: item.album || '在线音源', seconds: 0, url: '', online: true,
-          lyricId: '', resolving: true, cover: item.cover || ''
+          lyricId: '', resolving: false, pendingResolve: true, searchId: item.searchId,
+          cover: item.cover || ''
         });
         return id;
       });
@@ -2048,7 +2079,7 @@ img,svg,video { max-width:100%; }
         toast(`已加入待播队列：${items[0].name}`);
       } else {
         state.queue.push(...ids);
-        select(ids[0], false);
+        select(ids[0]);
         toast(`已加入 ${ids.length} 首`);
       }
     });
@@ -2060,6 +2091,8 @@ img,svg,video { max-width:100%; }
       track.seconds = detail.durationMs > 0 ? detail.durationMs / 1000 : 0;
       track.lyricId = detail.lyricId || '';
       track.resolving = false;
+      track.pendingResolve = false;
+      track.failed = false;
       renderQueue();
       if (state.current === track.id && !state.playing && !state.pending) start();
       else if (state.playing && state.queue[state.queue.indexOf(state.current) + 1] === track.id) {
@@ -2073,9 +2106,25 @@ img,svg,video { max-width:100%; }
       const track = library.get(event.detail?.id);
       if (!track?.resolving) return;
       track.resolving = false;
+      track.pendingResolve = false;
       track.failed = true;
       renderQueue();
-      if (state.current === track.id) toast(`无法播放：${track.name}`);
+      if (state.current !== track.id || state.output !== 'local') return;
+      toast(`无法播放，已跳过：${track.name}`);
+      // Skip forward to the next playable song instead of aborting the
+      // queue; list-loop wraps, shuffle picks another, order stops.
+      const index = state.queue.indexOf(track.id);
+      const playable = (id) => id !== track.id && !library.get(id)?.failed;
+      let nextId = '';
+      if (state.loopType === 3) {
+        const pool = state.queue.filter(playable);
+        if (pool.length) nextId = pool[Math.floor(Math.random() * pool.length)];
+      } else {
+        nextId = state.queue.slice(index + 1).find(playable) || '';
+        if (!nextId && state.loopType === 1) nextId = state.queue.slice(0, index).find(playable) || '';
+      }
+      if (nextId) select(nextId);
+      else { halt(false); paintPlayer(); }
     });
 
     // Favorites SSOT: favStore (searchId -> metadata), persisted in

@@ -643,7 +643,8 @@ func (a *app) queueWatchLoop(ctx context.Context, s *browserSession, auth *autho
 // fail to resolve (marked failed in the playlist) and reporting via
 // queueMessage. Returns true when a song was dispatched.
 func (a *app) advanceSpeakerQueue(ctx context.Context, s *browserSession, auth *authorization, device string, target, loopType int) bool {
-	for attempts := 0; attempts < 20 && target >= 0; attempts++ {
+	tried := map[string]bool{}
+	for target >= 0 {
 		s.mu.Lock()
 		if ctx.Err() != nil || s.auth != auth || s.state.Selected != device || target >= len(s.speakerQueue) {
 			s.mu.Unlock()
@@ -654,6 +655,10 @@ func (a *app) advanceSpeakerQueue(ctx context.Context, s *browserSession, auth *
 		}
 		item := s.speakerQueue[target]
 		s.mu.Unlock()
+		if tried[item.QueueID] {
+			return false // every remaining song failed; do not cycle
+		}
+		tried[item.QueueID] = true
 		if item.URL == "" {
 			entry := songEntry{song: lxSong{ID: item.SongID, Name: item.Name, Singer: item.Artist, Album: item.Album}, raw: item.Raw, duration: item.Duration}
 			quality := item.Quality
