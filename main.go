@@ -42,6 +42,9 @@ type accountState struct {
 	// remain usable for playback while a QR scan upgrades the long-lived grant.
 	NetworkReauthRequired bool `json:"networkReauthRequired,omitempty"`
 	Reauthorizing         bool `json:"reauthorizing,omitempty"`
+	// Syncing: first device sync (or its early retries) has not settled;
+	// UI shows loading instead of empty/error states.
+	Syncing bool `json:"syncing,omitempty"`
 }
 
 type browserSession struct {
@@ -50,6 +53,8 @@ type browserSession struct {
 	lastAccess          time.Time // Protected by app.mu, not the per-session lock.
 	lastStart, lastSync time.Time
 	devicesSyncedAt     time.Time // last successful device_list snapshot
+	syncFailures        int       // consecutive failed device syncs
+	syncFailedAt        time.Time
 	// Playback-status evidence for the selected speaker: a failed status
 	// poll must not leave a stale "online" on screen.
 	playbackFailures   int
@@ -138,6 +143,11 @@ func signedOut() accountState {
 func (s *browserSession) accountSnapshot() accountState {
 	state := s.state
 	state.Revision = nextResponseRevision()
+	state.Syncing = state.Stage == "connected" && !state.Reauthorizing &&
+		s.syncFailures < 3 && (s.devicesSyncedAt.IsZero() || s.syncFailures > 0)
+	if state.Syncing && len(state.Devices) == 0 {
+		state.Message = ""
+	}
 	state.Devices = freshPresence(state.Devices, s.devicesSyncedAt, time.Now())
 	return state
 }
@@ -166,8 +176,16 @@ func freshPresence(devices []speaker, syncedAt, now time.Time) []speaker {
 // deviceSyncStale: state polls re-sync the device list at most every
 // deviceSyncInterval, so presence tracks reality without a manual refresh.
 func (s *browserSession) deviceSyncStale(now time.Time) bool {
-	return s.auth != nil && s.state.Stage == "connected" && !s.state.Reauthorizing &&
-		now.Sub(s.lastSync) >= deviceSyncInterval
+	if s.auth == nil || s.state.Stage != "connected" || s.state.Reauthorizing {
+		return false
+	}
+	if s.syncFailures > 0 {
+		// Early retries settle the initial sync in seconds instead of
+		// leaving an empty/error page until the 30s cadence.
+		delay := 3 * time.Second << min(s.syncFailures-1, 3)
+		return now.Sub(s.syncFailedAt) >= delay
+	}
+	return now.Sub(s.lastSync) >= deviceSyncInterval
 }
 
 func (s *browserSession) setPresence(id, presence string) {
@@ -558,6 +576,8 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 		}
 		if kept, _ := a.refreshAuth(ctx, s); kept {
 			s.state.Message = "登录续期中。"
+			s.syncFailures++
+			s.syncFailedAt = time.Now()
 			return false
 		}
 		if s.state.Reauthorizing {
@@ -571,6 +591,8 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 		return false
 	}
 	if err != nil {
+		s.syncFailures++
+		s.syncFailedAt = time.Now()
 		log.Printf("mihome device_list failed: %v", err)
 		s.state.Message = "设备读取失败。"
 		// Keep the cached list for binding/selection, but its presence
@@ -581,6 +603,7 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 	s.applyPlaybackEvidence(devices, time.Now())
 	s.state.Devices = devices
 	s.devicesSyncedAt = time.Now()
+	s.syncFailures = 0
 	s.state.Message = ""
 	s.state.NetworkReauthRequired = s.auth != nil && s.auth.passToken == "" && missingSpeakerNetwork(devices)
 	if s.autoBindPending {

@@ -134,6 +134,7 @@
     const devices = account.devices || [];
     const accessible = devices.some(d => d.accessible || (d.owner && (me.admin || d.owner === me.name || (d.sharedWith || []).includes(me.name))));
     if (accessible) return 'done';
+    if (account.syncing) return '';
     if (account.stage !== 'connected') return 'scan';
     return 'bind';
   }
@@ -227,7 +228,7 @@
   function selectedDevice() { return (account.devices || []).find(d => d.id === account.selected) || null; }
   function paintControl() {
     voice.checked = voiceChanging ? voice.checked : account.voice !== false;
-    $('mi-voice-note').textContent = account.voiceMessage || (account.voiceRunning ? '运行中' : account.voice === false ? '已关闭' : '待音箱');
+    $('mi-voice-note').textContent = (!stateLoaded || account.syncing) ? '加载中…' : account.voiceMessage || (account.voiceRunning ? '运行中' : account.voice === false ? '已关闭' : '待音箱');
     const selected = Boolean(account.selected);
     controlCard.hidden = !selected;
     if (!selected) return;
@@ -274,13 +275,13 @@
     const showQR = waiting || reauthorizing;
     const devices = account.devices || [];
     chip.dataset.stage = reauthorizing ? 'reauthorizing' : account.stage;
-    chip.textContent = reauthorizing ? '更新授权中' : { signed_out: '未登录', waiting: '等待扫码', connected: '已登录', expired: '已失效', error: '未完成' }[account.stage];
+    chip.textContent = !stateLoaded || (account.syncing && !devices.length) ? '加载中' : reauthorizing ? '更新授权中' : { signed_out: '未登录', waiting: '等待扫码', connected: '已登录', expired: '已失效', error: '未完成' }[account.stage];
     $('mi-qr').hidden = !showQR;
     const src = `/api/mihome/qr?v=${encodeURIComponent(account.expires || '')}`;
     if (showQR && qr.getAttribute('src') !== src) qr.setAttribute('src', src);
     if (!showQR) qr.removeAttribute('src');
     qr.alt = reauthorizing ? '更新米家授权二维码' : '米家登录二维码';
-    start.hidden = connected || waiting;
+    start.hidden = !stateLoaded || account.syncing || connected || waiting;
     logout.hidden = !connected && !waiting;
     logout.textContent = waiting ? '取消登录' : '退出米家';
     refresh.hidden = !connected;
@@ -289,7 +290,7 @@
     for (const button of [start, refresh, reauth, reauthCancel, logout]) button.disabled = actionInFlight;
     $('mi-count').textContent = devices.length ? `${devices.length} 台` : '';
     $('mi-empty').hidden = devices.length > 0;
-    $('mi-empty').textContent = account.message ? '设备同步失败' : '暂无音箱';
+    $('mi-empty').textContent = !stateLoaded || account.syncing ? '加载中…' : account.message ? '设备同步失败' : '暂无音箱';
     const focusedID = list.contains(document.activeElement) ? document.activeElement.dataset.deviceId : null;
     window.tinggeliziMarquee?.cleanup(list);
     list.replaceChildren(...devices.map((device) => {
@@ -449,7 +450,7 @@
       clearTimeout(sendVolume);
       playback = null; lastTitle = '';
     }
-    alert.textContent = next.message || '';
+    alert.textContent = next.syncing ? '' : next.message || '';
     paint();
     if (changed || stageChanged || authChanged) {
       window.dispatchEvent(new CustomEvent('mihome-playback', { detail: null }));
@@ -596,7 +597,7 @@
       const next = await request('state');
       if (epoch === accountEpoch && !actionInFlight && !pendingPoll) { accept(next); schedule(); }
     } catch (error) {
-      if (epoch === accountEpoch && !actionInFlight && error.status !== 409) explain(error);
+      if (epoch === accountEpoch && !actionInFlight && error.status !== 409 && stateLoaded) explain(error);
     } finally {
       reading = false;
       if (stateRequested && !actionInFlight && !pendingPoll) readState();

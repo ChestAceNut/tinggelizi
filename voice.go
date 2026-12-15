@@ -996,6 +996,7 @@ func (a *app) voiceLoop(ctx context.Context, s *browserSession, auth *authorizat
 	seen := map[string]struct{}{}
 	attemptedTrials := map[string]time.Time{}
 	initialized := false
+	failures := 0
 	for {
 		timer := time.NewTimer(3 * time.Second)
 		select {
@@ -1024,13 +1025,19 @@ func (a *app) voiceLoop(ctx context.Context, s *browserSession, auth *authorizat
 				s.mu.Unlock()
 				return
 			}
+			failures++
 			s.mu.Lock()
 			if ctx.Err() == nil && s.auth == auth && s.state.Selected == device && !strings.HasPrefix(s.state.VoiceMessage, "已接管") {
-				s.state.VoiceMessage = "读取语音记录失败：" + err.Error()
+				if failures >= 3 {
+					s.state.VoiceMessage = "读取语音记录失败：" + err.Error()
+				} else if !initialized {
+					s.state.VoiceMessage = "运行中"
+				}
 			}
 			s.mu.Unlock()
 			continue
 		}
+		failures = 0
 		current := map[string]struct{}{}
 		var pending []voiceIntent
 		for _, request := range requests {
