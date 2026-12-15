@@ -586,3 +586,16 @@ body[data-view="playlists"] #pl-detail .pl-detail-songs { flex:1; min-height:0; 
   body[data-view="charts"] .chart-table-wrap { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
   body[data-view="charts"] .chart-pagination { flex:none; }
 }
+
+/* Singer entry card + song header scroll with the list; only pagination
+   stays pinned above the dock. Entity detail keeps its own inner scroll. */
+body[data-view="online"] .lx-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-right:5px; }
+body[data-view="online"] .lx-results #lx-songs { flex:none; overflow:visible; padding-right:0; }
+body[data-view="online"] #lx-detail { flex:none; display:block; }
+body[data-view="online"] #lx-detail[hidden] { display:none !important; }
+body[data-view="online"] .lx-scroll:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) { overflow:hidden; display:flex; flex-direction:column; }
+body[data-view="online"] .lx-scroll:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) .lx-result-head,
+body[data-view="online"] .lx-scroll:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) .lx-empty,
+body[data-view="online"] .lx-scroll:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) #lx-songs { display:none; }
+body[data-view="online"] .lx-scroll:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) #lx-detail { flex:1; min-height:0; display:flex; flex-direction:column; }
+body[data-view="online"] .lx-results:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) > .lx-pagination { display:none; }

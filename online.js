@@ -38,7 +38,7 @@
   // and the page itself, so the new page starts at its first row.
   function scrollOnlineTop() {
     if (resultsBox) resultsBox.scrollTop = 0;
-    const list = document.getElementById('lx-songs'); if (list) list.scrollTop = 0;
+    const list = document.getElementById('lx-scroll'); if (list) list.scrollTop = 0;
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
   let sourceBusy = false;

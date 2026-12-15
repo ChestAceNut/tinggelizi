@@ -730,11 +730,13 @@ img,svg,video { max-width:100%; }
             <span class="lx-status" id="lx-status" role="status"></span>
           </div>
           <p class="lx-alert" id="lx-search-alert" role="status"></p>
-          <div class="lx-detail" id="lx-detail" hidden></div>
           <div class="lx-results">
-            <div class="lx-result-head"><span>歌曲</span><div class="lx-result-actions"><button type="button" class="lx-act" id="lx-play-all" hidden>播放全部</button><span>操作</span></div></div>
-            <p class="lx-empty" id="lx-empty">暂无结果</p>
-            <ul class="lx-songs" id="lx-songs"></ul>
+            <div class="lx-scroll" id="lx-scroll">
+              <div class="lx-detail" id="lx-detail" hidden></div>
+              <div class="lx-result-head"><span>歌曲</span><div class="lx-result-actions"><button type="button" class="lx-act" id="lx-play-all" hidden>播放全部</button><span>操作</span></div></div>
+              <p class="lx-empty" id="lx-empty">暂无结果</p>
+              <ul class="lx-songs" id="lx-songs"></ul>
+            </div>
             <nav class="lx-pagination" id="lx-pagination" aria-label="搜索结果分页" hidden>
               <button type="button" class="lx-act" id="lx-prev">上一页</button><span id="lx-page">第 1 页</span><button type="button" class="lx-act" id="lx-next">下一页</button>
             </nav>
