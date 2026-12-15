@@ -598,3 +598,11 @@ body[data-view="online"] .lx-scroll:has(#lx-detail:not([hidden])>:not(.lx-singer
 body[data-view="online"] .lx-scroll:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) #lx-songs { display:none; }
 body[data-view="online"] .lx-scroll:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) #lx-detail { flex:1; min-height:0; display:flex; flex-direction:column; }
 body[data-view="online"] .lx-results:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) > .lx-pagination { display:none; }
+
+/* Detail header (back/cover/title/actions) scrolls with its song list;
+   only the detail pagination stays pinned above the dock. */
+.lx-detail-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-right:5px; }
+body[data-view="online"] #lx-detail .lx-detail-scroll .pl-detail-songs,
+body[data-view="playlists"] #pl-detail .lx-detail-scroll .pl-detail-songs { flex:none; min-height:0; max-height:none; overflow:visible; padding-right:0; }
+body[data-view="online"] #lx-detail > .lx-pagination,
+body[data-view="playlists"] #pl-detail > .lx-pagination { flex:none; }

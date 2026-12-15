@@ -874,9 +874,11 @@ async function queueNextOnSpeaker(song, button) {
       label.textContent = `第 ${page} / ${pages} 页`;
       prev.disabled = page <= 1; next.disabled = page >= pages;
     };
-    prev.addEventListener('click', () => { page--; paint(); songsBox.scrollTop = 0; box.scrollIntoView({ block: 'start' }); });
-    next.addEventListener('click', () => { page++; paint(); songsBox.scrollTop = 0; box.scrollIntoView({ block: 'start' }); });
-    box.replaceChildren(back, head, songsBox, pager);
+    const scroll = element('div', 'lx-detail-scroll');
+    scroll.append(back, head, songsBox);
+    prev.addEventListener('click', () => { page--; paint(); scroll.scrollTop = 0; });
+    next.addEventListener('click', () => { page++; paint(); scroll.scrollTop = 0; });
+    box.replaceChildren(scroll, pager);
     box.hidden = false;
     paint();
     if (!list.length) songsBox.replaceChildren(element('li', 'lx-empty', '暂无歌曲'));
