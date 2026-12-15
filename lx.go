@@ -67,6 +67,7 @@ type lxImportResult struct {
 	RequireUnsafe bool     `json:"requireUnsafe,omitempty"`
 	DisabledVM    bool     `json:"disabledVM,omitempty"`
 	Supported     []string `json:"supportedSources,omitempty"`
+	Owner         string   `json:"owner,omitempty"`
 }
 
 func newLXClient(raw string) (*lxClient, error) {
@@ -348,9 +349,17 @@ func (l *lxClient) lyric(ctx context.Context, song json.RawMessage) (map[string]
 	return result, nil
 }
 
-// sourceOwner: normal users manage their own sources (lxserver per-user);
-// admin manages the public "open" sources with the admin password.
+// sourceOwner matches the Luoxue UI scope: a logged-in user manages
+// username=<account> sources; the admin/public view uses username=default
+// (lxserver normalizes default/open/_open to the public _open store).
 func sourceOwner(u userIdentity) string {
+	if u.Admin || u.Name == "" {
+		return "default"
+	}
+	return u.Name
+}
+
+func expectedSourceOwner(u userIdentity) string {
 	if u.Admin || u.Name == "" {
 		return "open"
 	}
@@ -399,7 +408,7 @@ func (l *lxClient) importSource(ctx context.Context, u userIdentity, password st
 	var body any
 	if strings.TrimSpace(script) != "" {
 		path = "/api/custom-source/upload"
-		body = map[string]any{"filename": filename, "content": script, "username": sourceOwner(u), "allowUnsafeVM": unsafe}
+		body = map[string]any{"filename": filename, "content": script, "type": "file", "username": sourceOwner(u), "allowUnsafeVM": unsafe}
 	} else {
 		path = "/api/custom-source/import"
 		body = map[string]any{"url": scriptURL, "username": sourceOwner(u), "allowUnsafeVM": unsafe}
@@ -438,7 +447,7 @@ func (l *lxClient) importSource(ctx context.Context, u userIdentity, password st
 }
 
 func (l *lxClient) toggleSource(ctx context.Context, u userIdentity, password, id string, enabled bool, unsafe bool) error {
-	body := map[string]any{"id": id, "enabled": enabled, "username": sourceOwner(u), "allowUnsafeVM": unsafe}
+	body := map[string]any{"sourceId": id, "enabled": enabled, "username": sourceOwner(u), "allowUnsafeVM": unsafe}
 	status, reply, err := l.doAs(ctx, http.MethodPost, "/api/custom-source/toggle", nil, body, password, u.Name, u.LXToken)
 	if err != nil {
 		return err

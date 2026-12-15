@@ -997,7 +997,7 @@ func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, item := range list {
-		if item.ID == result.ID && item.Enabled {
+		if item.ID == result.ID && item.Enabled && item.Owner == expectedSourceOwner(u) {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok": true, "id": result.ID, "filename": result.Filename, "supported": result.Supported,
 				"enabled": true, "owner": item.Owner, "isPublic": item.IsPublic,
@@ -1005,7 +1005,7 @@ func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusBadGateway, map[string]any{"message": "洛雪列表中未找到已启用的该音源，上传未生效。", "id": result.ID})
+	writeJSON(w, http.StatusBadGateway, map[string]any{"message": "洛雪列表中未找到已启用的该音源（作用域不一致），上传未生效。", "id": result.ID})
 }
 
 func (a *app) toggleSource(w http.ResponseWriter, r *http.Request) {
