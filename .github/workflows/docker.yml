@@ -2,7 +2,7 @@ name: Docker
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/playlist]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,6 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/chestacenut/tinggelizi:latest
+          tags: ghcr.io/chestacenut/tinggelizi:${{ github.ref_name == 'main' && 'latest' || 'playlist' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
