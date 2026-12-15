@@ -49,14 +49,21 @@ type browserSession struct {
 	mu                  sync.Mutex
 	lastAccess          time.Time // Protected by app.mu, not the per-session lock.
 	lastStart, lastSync time.Time
-	lastRefreshAttempt  time.Time
-	state               accountState
-	qr                  *challenge
-	auth                *authorization
-	speakerQueue        []queueItem
-	speakerIndex        int
-	speakerAudioID      string
-	speakerDispatchAt   time.Time // last dispatch; ignore stale device status briefly
+	devicesSyncedAt     time.Time // last successful device_list snapshot
+	// Playback-status evidence for the selected speaker: a failed status
+	// poll must not leave a stale "online" on screen.
+	playbackFailures   int
+	playbackFailAt     time.Time
+	playbackOKAt       time.Time
+	playbackEvidenceID string
+	lastRefreshAttempt time.Time
+	state              accountState
+	qr                 *challenge
+	auth               *authorization
+	speakerQueue       []queueItem
+	speakerIndex       int
+	speakerAudioID     string
+	speakerDispatchAt  time.Time // last dispatch; ignore stale device status briefly
 	// Desired playback mode chosen in 听个栗子 (official device values:
 	// 0 single, 1 list, 2 order, 3 shuffle). This is authoritative for the
 	// server queue; the device may still report a stale mode (e.g. list
@@ -130,7 +137,85 @@ func signedOut() accountState {
 func (s *browserSession) accountSnapshot() accountState {
 	state := s.state
 	state.Revision = nextResponseRevision()
+	state.Devices = freshPresence(state.Devices, s.devicesSyncedAt, time.Now())
 	return state
+}
+
+// Device presence is only trusted briefly. Past this age an "online"
+// snapshot downgrades to unknown instead of being shown as fact; the
+// state endpoint re-syncs well before expiry (see deviceSyncStale).
+const (
+	deviceSyncInterval = 30 * time.Second
+	presenceTTL        = 90 * time.Second
+)
+
+func freshPresence(devices []speaker, syncedAt, now time.Time) []speaker {
+	if len(devices) == 0 || (!syncedAt.IsZero() && now.Sub(syncedAt) <= presenceTTL) {
+		return devices
+	}
+	out := append([]speaker(nil), devices...)
+	for i := range out {
+		if out[i].Presence == "online" {
+			out[i].Presence = ""
+		}
+	}
+	return out
+}
+
+// deviceSyncStale: state polls re-sync the device list at most every
+// deviceSyncInterval, so presence tracks reality without a manual refresh.
+func (s *browserSession) deviceSyncStale(now time.Time) bool {
+	return s.auth != nil && s.state.Stage == "connected" && !s.state.Reauthorizing &&
+		now.Sub(s.lastSync) >= deviceSyncInterval
+}
+
+func (s *browserSession) setPresence(id, presence string) {
+	for i := range s.state.Devices {
+		if s.state.Devices[i].ID == id {
+			s.state.Devices[i].Presence = presence
+		}
+	}
+}
+
+// markPlaybackOK: a successful status poll proves the speaker is online.
+func (s *browserSession) markPlaybackOK(id string, now time.Time) {
+	s.playbackFailures, s.playbackEvidenceID, s.playbackOKAt = 0, id, now
+	s.setPresence(id, "online")
+}
+
+// markPlaybackFailure: first failed status poll downgrades online to
+// unknown, a second consecutive one marks offline. Never stays online.
+func (s *browserSession) markPlaybackFailure(id string, now time.Time) {
+	if s.playbackEvidenceID != id || now.Sub(s.playbackFailAt) > 2*time.Minute {
+		s.playbackFailures = 0
+	}
+	s.playbackEvidenceID, s.playbackFailAt = id, now
+	s.playbackFailures++
+	if s.playbackFailures >= 2 {
+		s.setPresence(id, "offline")
+	} else {
+		s.setPresence(id, "")
+	}
+}
+
+// applyPlaybackEvidence reconciles a fresh device_list snapshot with
+// recent status-poll evidence for the selected speaker: Mina presence
+// lags reality, so recent failures keep it offline/unknown and a recent
+// success keeps it online when the list reports nothing.
+func (s *browserSession) applyPlaybackEvidence(devices []speaker, now time.Time) {
+	for i := range devices {
+		if devices[i].ID != s.playbackEvidenceID {
+			continue
+		}
+		switch {
+		case s.playbackFailures >= 2 && now.Sub(s.playbackFailAt) <= time.Minute:
+			devices[i].Presence = "offline"
+		case s.playbackFailures == 1 && now.Sub(s.playbackFailAt) <= time.Minute:
+			devices[i].Presence = ""
+		case devices[i].Presence == "" && !s.playbackOKAt.IsZero() && now.Sub(s.playbackOKAt) <= presenceTTL:
+			devices[i].Presence = "online"
+		}
+	}
 }
 
 func (a *app) clearCredentials() {
@@ -483,9 +568,14 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 	if err != nil {
 		log.Printf("mihome device_list failed: %v", err)
 		s.state.Message = "设备读取失败。"
+		// Keep the cached list for binding/selection, but its presence
+		// expires instead of staying "online" forever.
+		s.state.Devices = freshPresence(s.state.Devices, s.devicesSyncedAt, time.Now())
 		return false
 	}
+	s.applyPlaybackEvidence(devices, time.Now())
 	s.state.Devices = devices
+	s.devicesSyncedAt = time.Now()
 	s.state.Message = ""
 	s.state.NetworkReauthRequired = s.auth != nil && s.auth.passToken == "" && missingSpeakerNetwork(devices)
 	if s.autoBindPending {
@@ -718,6 +808,14 @@ func (a *app) endpoint(action string) http.HandlerFunc {
 			}
 			a.maybeStartVoice(s)
 			a.finishSpeakerSync(s)
+		case "state":
+			// Periodic device re-sync so online/offline tracks reality
+			// (speaker unplugged, Wi-Fi dropped) without manual refresh.
+			if s.deviceSyncStale(time.Now()) {
+				a.syncSpeakers(r.Context(), s)
+				a.maybeStartVoice(s)
+				a.finishSpeakerSync(s)
+			}
 		case "refresh":
 			if s.auth == nil {
 				rejected(w, 401, "请先登录米家。")
@@ -873,9 +971,11 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 			}
 			if err != nil {
 				log.Printf("mihome playback failed: %v", err)
+				s.markPlaybackFailure(s.state.Selected, time.Now())
 				rejected(w, http.StatusBadGateway, "读取音箱状态失败。")
 				return
 			}
+			s.markPlaybackOK(s.state.Selected, time.Now())
 			status.SelectedDevice = s.state.Selected
 			if err := a.populatePlaybackTitle(r.Context(), status, s.auth, s.state.Selected); errors.Is(err, errExpired) {
 				if a.expireSession(r.Context(), s) {

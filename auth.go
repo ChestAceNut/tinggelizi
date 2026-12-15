@@ -812,7 +812,7 @@ func (s *browserSession) snapshotFor(a *app, u userIdentity) accountState {
 	}
 	for _, other := range accounts {
 		other.mu.Lock()
-		devices := append([]speaker(nil), other.state.Devices...)
+		devices := freshPresence(other.state.Devices, other.devicesSyncedAt, time.Now())
 		other.mu.Unlock()
 		for _, d := range devices {
 			if seen[d.ID] {
@@ -891,7 +891,7 @@ func (a *app) knownDevices() []speaker {
 	out := []speaker{}
 	for _, s := range accounts {
 		s.mu.Lock()
-		devices := append([]speaker(nil), s.state.Devices...)
+		devices := freshPresence(s.state.Devices, s.devicesSyncedAt, time.Now())
 		s.mu.Unlock()
 		for _, d := range devices {
 			if !seen[d.ID] {

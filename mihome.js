@@ -222,6 +222,7 @@
     return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
   }
 
+  function selectedDevice() { return (account.devices || []).find(d => d.id === account.selected) || null; }
   function paintControl() {
     voice.checked = voiceChanging ? voice.checked : account.voice !== false;
     $('mi-voice-note').textContent = account.voiceMessage || (account.voiceRunning ? '运行中' : account.voice === false ? '已关闭' : '待音箱');
@@ -230,7 +231,7 @@
     if (!selected) return;
     const status = playback;
     nowTitle.textContent = status?.title || lastTitle || (status?.status === 1 ? '播放中' : '暂无播放');
-    nowState.textContent = !status ? '状态未知' : status.status === 1 ? '播放中' : status.status === 2 ? '已暂停' : '待机';
+    nowState.textContent = selectedDevice()?.presence === 'offline' ? '离线' : !status ? '状态未知' : status.status === 1 ? '播放中' : status.status === 2 ? '已暂停' : '待机';
     miToggle.textContent = status?.status === 1 ? '暂停' : '播放';
     const duration = status?.durationMs || 0;
     const position = status?.positionMs || 0;
@@ -299,7 +300,7 @@
       const name = document.createElement('strong');
       name.textContent = device.name;
       const model = document.createElement('small');
-      model.textContent = [device.hardware, device.model, device.presence === 'online' ? '在线' : device.presence === 'offline' ? '离线' : ''].filter(Boolean).join(' · ') || '型号未上报';
+      model.textContent = [device.hardware, device.model, device.presence === 'online' ? '在线' : device.presence === 'offline' ? '离线' : '状态未知'].filter(Boolean).join(' · ') || '型号未上报';
       const net = document.createElement('div');
       net.className = 'mi-device-net';
       // Server speakers() snapshot is the single source for ip/mac/ssid/signal.
@@ -489,8 +490,10 @@
       if (status && typeof status === 'object') status._rttMs = performance.now() - sentAt;
       if (epoch !== selectionEpoch || account.selected !== selected) return;
       if (status.selectedDevice && status.selectedDevice !== selected) { readState(); return; }
+      const wasOffline = selectedDevice() && selectedDevice().presence !== 'online';
       setPlayback(status);
       alert.textContent = '';
+      if (wasOffline) readState(); // server marked it online again
     } catch (error) {
       if (epoch !== selectionEpoch) return;
       if (error.status === 401) {
@@ -499,7 +502,11 @@
       } else if (error.status === 409) {
         setPlayback(null);
       } else {
+        // Status poll failed: speaker may be offline. Clear playback and
+        // re-read state so presence downgrades instead of staying 在线.
+        setPlayback(null);
         alert.textContent = error.message;
+        readState();
       }
     } finally {
       polling = false;
