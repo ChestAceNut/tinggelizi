@@ -6,6 +6,7 @@ package main
 // Raw platform ids stay server-side behind opaque ids, like search songs.
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -14,12 +15,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	entityCacheCap = 2000
-	detailSongCap  = 100
+	detailSongCap  = 500
 )
 
 type lxEntity struct {
@@ -127,6 +129,10 @@ func decodeEntity(kind, source string, raw json.RawMessage) (entityEntry, bool) 
 		}
 		if n := num("musicSize"); n > 0 {
 			details = append(details, fmt.Sprintf("%d 首歌", n))
+		} else if n := num("AudioCount"); n > 0 {
+			details = append(details, fmt.Sprintf("%d 首歌", n))
+		} else if n := num("songCount"); n > 0 {
+			details = append(details, fmt.Sprintf("%d 首歌", n))
 		}
 		if n := num("albumSize"); n > 0 {
 			details = append(details, fmt.Sprintf("%d 张专辑", n))
@@ -162,6 +168,13 @@ func decodeEntity(kind, source string, raw json.RawMessage) (entityEntry, bool) 
 	entity := lxEntity{
 		ID: opaqueID(kind, source, rawID), Kind: kind, Name: name,
 		Singer: singer, Detail: strings.Join(details, " · "), Source: source,
+	}
+	if kind == "singer" {
+		for _, field := range []string{"musicSize", "AudioCount", "songCount", "songSize", "total"} {
+			if entity.Count = num(field); entity.Count > 0 {
+				break
+			}
+		}
 	}
 	if kind == "playlist" {
 		entity.PlayCount = text(fields["play_count"])
@@ -267,13 +280,111 @@ func (a *app) artistDetail(w http.ResponseWriter, r *http.Request) {
 		rejected(w, http.StatusNotFound, "歌手结果已过期，请重新搜索。")
 		return
 	}
-	list, err := a.lxClient().artistSongs(r.Context(), entry.rawID, entry.entity.Source)
+	list, err := a.gatherArtistSongs(r.Context(), entry)
 	if err != nil {
 		lxFailure(w, err)
 		return
 	}
 	songs := a.storeSongs(entry.entity.Source, list, detailSongCap)
-	writeJSON(w, http.StatusOK, map[string]any{"artist": entry.entity, "songs": songs, "total": len(songs)})
+	total := len(songs)
+	if entry.entity.Count > total {
+		total = entry.entity.Count
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"artist": entry.entity, "songs": songs, "total": total,
+		"page": 1, "pageSize": 20, "hasMore": len(songs) < total,
+	})
+}
+
+// gatherArtistSongs returns as many of an artist's songs as lxserver will
+// give. Some platforms cap artistSongs at 20 (Kuwo) while the singer row
+// reports hundreds, so: probe page 2 (builds honouring page/limit), then
+// supplement from singer-name song search filtered to this artist.
+func (a *app) gatherArtistSongs(ctx context.Context, entry entityEntry) ([]json.RawMessage, error) {
+	source := entry.entity.Source
+	first, err := a.lxClient().artistSongs(ctx, entry.rawID, source)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var all []json.RawMessage
+	add := func(list []json.RawMessage, filterArtist bool) int {
+		added := 0
+		for _, raw := range list {
+			song, ok := decodeSong(source, raw)
+			if !ok || seen[song.ID] {
+				continue
+			}
+			if filterArtist && !singerMatches(entry.entity.Name, song.Singer) {
+				continue
+			}
+			seen[song.ID] = true
+			all = append(all, raw)
+			added++
+			if len(all) >= detailSongCap {
+				break
+			}
+		}
+		return added
+	}
+	add(first, false)
+	target := entry.entity.Count
+	if target <= 0 || len(all) >= target || len(first) < 20 {
+		return all, nil
+	}
+	if target > detailSongCap {
+		target = detailSongCap
+	}
+	// Probe whether this lxserver honours page: page 2 with new songs
+	// means real pagination; fetch the rest in parallel batches.
+	if page2, err := a.lxClient().artistSongsPage(ctx, entry.rawID, source, 2, 20); err == nil && add(page2, false) > 0 {
+		pages := (target + 19) / 20
+		for start := 3; start <= pages && len(all) < target; start += 5 {
+			lists := make([][]json.RawMessage, 5)
+			var wg sync.WaitGroup
+			for i := 0; i < 5 && start+i <= pages; i++ {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					lists[i], _ = a.lxClient().artistSongsPage(ctx, entry.rawID, source, start+i, 20)
+				}(i)
+			}
+			wg.Wait()
+			added := 0
+			for _, list := range lists {
+				added += add(list, false)
+			}
+			if added == 0 {
+				break
+			}
+		}
+		if len(all) >= target {
+			return all, nil
+		}
+	}
+	// Supplement via song search (Kuwo etc.): pages in parallel batches,
+	// keep only this artist's songs, dedupe against artistSongs.
+	for start := 1; len(all) < target && start <= 30; start += 5 {
+		lists := make([][]json.RawMessage, 5)
+		var wg sync.WaitGroup
+		for i := 0; i < 5; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				lists[i], _ = a.lxClient().searchPage(ctx, entry.entity.Name, source, 20, start+i)
+			}(i)
+		}
+		wg.Wait()
+		added, rows := 0, 0
+		for _, list := range lists {
+			rows += len(list)
+			added += add(list, true)
+		}
+		if rows == 0 || added == 0 {
+			break
+		}
+	}
+	return all, nil
 }
 
 // GET /api/mihome/album?id=<opaque> — tracklist for a searched album.

@@ -737,7 +737,8 @@ async function queueNextOnSpeaker(song, button) {
     const title = element('h3', 'song-marquee marquee-auto');
     if (window.tinggeliziMarquee) window.tinggeliziMarquee.setText(title, entity.name); else title.textContent = entity.name;
     meta.append(title);
-    const sub = [entity.singer, `${list.length} 首`, entity.playCount ? `▶ ${entity.playCount}` : '', entity.detail]
+    const detailText = (entity.detail || '').split(' · ').filter((part) => !/^\d+ 首歌$/.test(part)).join(' · ');
+    const sub = [entity.singer, `${list.length} 首`, entity.playCount ? `▶ ${entity.playCount}` : '', detailText]
       .filter(Boolean).join(' · ');
     meta.append(element('p', '', sub));
     const actions = element('div', 'lx-detail-actions');

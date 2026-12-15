@@ -208,7 +208,17 @@ func (l *lxClient) getList(ctx context.Context, path string, query url.Values) (
 }
 
 func (l *lxClient) artistSongs(ctx context.Context, id, source string) ([]json.RawMessage, error) {
-	list, _, err := l.getList(ctx, "/api/music/artistSongs", url.Values{"id": {id}, "source": {source}, "order": {"hot"}})
+	return l.artistSongsPage(ctx, id, source, 1, 100)
+}
+
+// artistSongsPage passes page/limit for lxserver builds that honour them;
+// builds that loop internally ignore them and return the same first page,
+// which callers dedupe.
+func (l *lxClient) artistSongsPage(ctx context.Context, id, source string, page, limit int) ([]json.RawMessage, error) {
+	list, _, err := l.getList(ctx, "/api/music/artistSongs", url.Values{
+		"id": {id}, "source": {source}, "order": {"hot"},
+		"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(limit)},
+	})
 	return list, err
 }
 
