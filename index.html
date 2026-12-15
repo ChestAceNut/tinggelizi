@@ -1356,13 +1356,15 @@ img,svg,video { max-width:100%; }
     function paintPet() {
       const pet = $('pet'), tag = $('pet-tag');
       const speaker = speakerMode();
-      const running = speaker ? (!state.queueFinished && !state.queueStopped && state.speakerStatus?.status === 1) : (state.playing || state.pending);
+      const speakerOffline = speaker && state.speaker?.presence === 'offline';
+      const speakerUnknown = speaker && state.speaker?.presence !== 'online' && !speakerOffline && !state.speakerStatus;
+      const running = speaker ? (!speakerOffline && !state.queueFinished && !state.queueStopped && state.speakerStatus?.status === 1) : (state.playing || state.pending);
       const hasSong = speaker ? (!state.queueFinished && !state.queueStopped && Boolean(state.speakerStatus?.title || state.speakerStatus?.name)) : Boolean(state.current);
       pet.dataset.state = running ? 'playing' : hasSong ? 'paused' : 'idle';
       const npOut = $('np-output-text'); if (npOut) { npOut.textContent = speaker ? (state.speaker?.name || '小爱') : '本机'; $('np-output').querySelector('use').setAttribute('href', speaker ? '#i-speaker' : '#i-screen'); }
       const npPlay = $('np-play'); if (npPlay) setIcon(npPlay, running ? 'i-pause' : 'i-play');
       tag.textContent = speaker
-        ? (running ? '小爱播放中' : hasSong ? '小爱已暂停' : '小爱待命')
+        ? (speakerOffline ? '小爱离线' : running ? '小爱播放中' : hasSong ? '小爱已暂停' : speakerUnknown ? '小爱状态未知' : '小爱待命')
         : (running ? '本机播放中' : hasSong ? '本机已暂停' : '本机待命');
       window.dispatchEvent(new CustomEvent('tinggelizi-now', { detail: {
         name: $('now-title').textContent, output: state.output, playing: running } }));
@@ -1441,7 +1443,7 @@ img,svg,video { max-width:100%; }
       document.body.dataset.output = state.output;
       $('side-device-icon').setAttribute('href', local ? '#i-screen' : '#i-speaker');
       const name = state.speaker?.name;
-      $('side-device-name').textContent = local ? '本机播放' : name || '小爱音箱';
+      $('side-device-name').textContent = local ? '本机播放' : (name || '小爱音箱') + (state.speaker?.presence === 'offline' ? ' · 离线' : '');
       for (const target of targets) target.querySelector('.check').textContent = target.dataset.output === state.output ? '✓' : '';
       $('vol-label').textContent = speakerMode() ? '音箱音量' : '本机音量';
       const voiceDesired = window.__voiceDesired !== false;
@@ -1868,6 +1870,7 @@ img,svg,video { max-width:100%; }
     }
     function switchOutput(output) {
       if (output === 'speaker' && !state.speaker) { view('mihome'); toast('请先选择音箱'); return; }
+      if (output === 'speaker' && state.output !== 'speaker' && state.speaker?.presence === 'offline') { toast('小爱音箱离线'); return; }
       if (state.output === output) {
         if (output === 'local') {
           restoreSpeaker = false;

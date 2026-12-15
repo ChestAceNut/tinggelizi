@@ -416,12 +416,23 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 			}
 		}
 	}
-	if missingNet() && auth.passToken != "" {
+	// MiIO/Mijia rows carry the real isOnline flag. Query them even when
+	// Mina already filled the network fields: Mina presence can stay
+	// "online" after the speaker drops off Wi-Fi, while isOnline flips.
+	presenceKnown := func() bool {
+		for _, r := range rows {
+			if presenceFromRow(r) == "" {
+				return false
+			}
+		}
+		return len(rows) > 0
+	}
+	if auth.passToken != "" {
 		if extra, _ := x.miioDevices(ctx, auth); len(extra) > 0 {
 			merge(extra)
 		}
 	}
-	if missingNet() && auth.passToken != "" {
+	if auth.passToken != "" && (missingNet() || !presenceKnown()) {
 		if extra, _ := x.mijiaDevices(ctx, auth); len(extra) > 0 {
 			merge(extra)
 		}
@@ -438,10 +449,7 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 		if name == "" {
 			name = "小爱音箱"
 		}
-		presence := strings.ToLower(strField(d, "presence"))
-		if presence != "online" && presence != "offline" {
-			presence = ""
-		}
+		presence := presenceFromRow(d)
 		netInfo := deepNetInfo(d)
 		devices = append(devices, speaker{
 			ID: id, Name: name, Hardware: strField(d, "hardware"), Model: strField(d, "model"), Presence: presence,
@@ -449,6 +457,101 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 		})
 	}
 	return devices, nil
+}
+
+// isPresenceKey reports whether a device-row key carries online/offline
+// evidence (Mina "presence", MiIO/Mijia "isOnline", variants).
+func isPresenceKey(key string) bool {
+	switch strings.Join(keyTokens(key), "") {
+	case "presence", "isonline", "online", "connected", "isconnected",
+		"deviceonline", "onlinestatus", "isonlineflag":
+		return true
+	}
+	return false
+}
+
+// presenceValue normalizes one raw presence value to online/offline/"".
+func presenceValue(v any) string {
+	switch typed := v.(type) {
+	case bool:
+		if typed {
+			return "online"
+		}
+		return "offline"
+	case float64:
+		if typed == 1 {
+			return "online"
+		}
+		if typed == 0 {
+			return "offline"
+		}
+	case string:
+		switch strings.ToLower(strings.TrimSpace(typed)) {
+		case "online", "true", "1", "connected", "available", "on":
+			return "online"
+		case "offline", "false", "0", "disconnected", "unavailable", "off":
+			return "offline"
+		}
+	}
+	return ""
+}
+
+// presenceFromRow derives online/offline from every presence-shaped field
+// in a (merged) device row, nested objects included. Any offline evidence
+// wins over online: Mina presence is known to lag a speaker dropping off
+// Wi-Fi, while MiIO isOnline flips immediately. No evidence = "" (unknown),
+// never assumed online.
+func presenceFromRow(row map[string]any) string {
+	found := ""
+	var walk func(node any, depth int)
+	walk = func(node any, depth int) {
+		if depth > 8 || found == "offline" {
+			return
+		}
+		switch typed := node.(type) {
+		case map[string]any:
+			for key, v := range typed {
+				if isPresenceKey(key) {
+					if p := presenceValue(v); p == "offline" {
+						found = "offline"
+						return
+					} else if p == "online" {
+						found = "online"
+					}
+					continue
+				}
+				// Generic status/state only counts when it literally says
+				// online/offline; numeric status means other things.
+				if joined := strings.Join(keyTokens(key), ""); joined == "status" || joined == "state" {
+					if text, ok := v.(string); ok {
+						if p := presenceValue(text); p != "" {
+							if p == "offline" {
+								found = "offline"
+								return
+							}
+							found = "online"
+						}
+					}
+					continue
+				}
+				walk(v, depth+1)
+			}
+		case []any:
+			for _, v := range typed {
+				walk(v, depth+1)
+			}
+		case string:
+			trimmed := strings.TrimSpace(typed)
+			if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+				var parsed any
+				if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+					walk(parsed, depth+1)
+				}
+			}
+		}
+	}
+	walk(row, 0)
+	return found
 }
 
 func rowKeys(r map[string]any) []string {
@@ -501,6 +604,15 @@ func sameDeviceRow(a, b map[string]any) bool {
 func mergeRow(dst, src map[string]any) {
 	for key, v := range src {
 		if cur, exists := dst[key]; exists {
+			// Presence evidence: an offline report from any source beats a
+			// stale online from another; unknown never overwrites known.
+			if isPresenceKey(key) {
+				srcPresence, curPresence := presenceValue(v), presenceValue(cur)
+				if srcPresence == "offline" || (curPresence == "" && srcPresence != "") {
+					dst[key] = v
+				}
+				continue
+			}
 			curMap, curIsMap := cur.(map[string]any)
 			srcMap, srcIsMap := v.(map[string]any)
 			if curIsMap && srcIsMap {
