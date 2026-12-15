@@ -579,7 +579,11 @@ func (a *app) startVoice(s *browserSession) {
 			break
 		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	bg := context.Background()
+	if u, ok := a.lxIdentityForOwner(s.owner); ok {
+		bg = withUser(bg, u)
+	}
+	ctx, cancel := context.WithCancel(bg)
 	s.voiceCancel = cancel
 	s.syncVoiceState()
 	s.state.VoiceMessage = "运行中"

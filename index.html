@@ -912,7 +912,7 @@ img,svg,video { max-width:100%; }
           <div class="lx-settings-body">
             <label class="lx-field"><span>服务地址</span><div class="lx-base"><input id="lx-base" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:9527" aria-label="洛雪服务地址"><button type="button" class="lx-act" id="lx-base-save">应用</button></div></label>
             <p class="lx-base-hint" id="lx-base-hint"></p>
-            <label class="lx-field"><span>管理密码</span><div class="lx-auth"><input id="lx-password" type="password" autocomplete="off" placeholder="未设置可留空" aria-label="洛雪管理密码"><button type="button" class="lx-refresh" id="lx-source-refresh" aria-label="刷新音源列表" title="刷新音源列表"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button></div></label>
+            <div class="lx-field"><span>我的音源</span><div class="lx-auth"><button type="button" class="lx-refresh" id="lx-source-refresh" aria-label="刷新音源列表" title="刷新音源列表"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button></div></div>
             <ul class="lx-sources" id="lx-sources"></ul>
             <p class="lx-alert" id="lx-source-alert" role="status"></p>
             <div class="lx-import">
@@ -2578,7 +2578,7 @@ img,svg,video { max-width:100%; }
         closeMenu();
         sourceModal.hidden = false;
         window.dispatchEvent(new CustomEvent('online-open'));
-        $('lx-password').focus();
+        $('lx-source-refresh').focus();
       });
       $('source-modal-close').addEventListener('click', closeSource);
       sourceModal.addEventListener('pointerdown', (event) => { if (event.target === sourceModal) closeSource(); });

@@ -11,7 +11,6 @@
   let currentSongs = [];
   let restoredBase = '';
   const searchAlert = $('lx-search-alert');
-  const password = $('lx-password');
   const baseInput = $('lx-base');
   const baseSave = $('lx-base-save');
   const baseHint = $('lx-base-hint');
@@ -519,7 +518,7 @@ async function queueNextOnSpeaker(song, button) {
     sourceBusy = true;
     refreshButton.disabled = true;
     try {
-      const data = await request('sources', { password: password.value.trim() });
+      const data = await request('sources');
       const list = Array.isArray(data.sources) ? data.sources : [];
       renderSources(list);
       const enabled = list.filter((entry) => entry.enabled).length;
@@ -528,13 +527,12 @@ async function queueNextOnSpeaker(song, button) {
     } catch (error) {
       sourceList.replaceChildren();
       explain(sourceAlert, error);
-      // Source management needs the lxserver admin password; search does not.
       // Probe actual connectivity before claiming "未连接".
       let connected = false;
       try { connected = Boolean((await request('lx-status')).connected); } catch { connected = false; }
       if (connected) {
-        sourceCount.textContent = error.status === 401 || error.status === 403 ? '需管理密码' : '已连接';
-        setLXStatus(true, '洛雪已连接'); // 401/403 只是源管理需密码，搜索可用即已连接
+        sourceCount.textContent = '已连接';
+        setLXStatus(true, '洛雪已连接');
       } else {
         sourceCount.textContent = '未连接';
         setLXStatus(false, '洛雪音源未连接');
@@ -549,7 +547,7 @@ async function queueNextOnSpeaker(song, button) {
     button.disabled = true;
     try {
       await request('source/toggle', {
-        method: 'POST', password: password.value.trim(),
+        method: 'POST',
         body: { id: entry.id, enabled: !entry.enabled, allowUnsafe: Boolean(entry.requireUnsafe) }
       });
       sourceAlert.textContent = entry.enabled ? `已停用：${entry.name}` : `已启用：${entry.name}`;
@@ -573,7 +571,7 @@ async function queueNextOnSpeaker(song, button) {
     importButton.textContent = '导入中';
     try {
       const data = await request('source/import', {
-        method: 'POST', password: password.value.trim(), body: { url }
+        method: 'POST', body: { url }
       });
       importURL.value = '';
       sourceAlert.textContent = `已导入 ${data.filename || data.id || '音源'}。`;
@@ -601,7 +599,7 @@ async function queueNextOnSpeaker(song, button) {
     try {
       const body = filename ? { script, filename } : { script };
       const data = await request('source/import', {
-        method: 'POST', password: password.value.trim(), body
+        method: 'POST', body
       });
       if (onDone) onDone();
       sourceAlert.textContent = `已导入 ${data.filename || data.id || filename || '音源'}。`;

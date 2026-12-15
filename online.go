@@ -107,6 +107,15 @@ func (a *app) lxEndpoint(action string) http.HandlerFunc {
 	}
 }
 
+// sourcePassword: only admin (public sources) or unsafe-VM scripts need
+// the lxserver admin password; normal users act with their login token.
+func (a *app) sourcePassword(r *http.Request, u userIdentity) string {
+	if u.Admin {
+		return a.lxPassword(r)
+	}
+	return a.lxAdminPassword()
+}
+
 func (a *app) lxPassword(r *http.Request) string {
 	if value := strings.TrimSpace(r.Header.Get("X-LX-Password")); value != "" {
 		return value
@@ -852,7 +861,8 @@ func (a *app) proxyCover(w http.ResponseWriter, r *http.Request, raw string) {
 }
 
 func (a *app) listSources(w http.ResponseWriter, r *http.Request) {
-	sources, err := a.lxClient().sources(r.Context(), a.lxPassword(r))
+	u, _ := a.currentUser(r)
+	sources, err := a.lxClient().sources(r.Context(), u, a.sourcePassword(r, u))
 	if err != nil {
 		lxFailure(w, err)
 		return
@@ -903,7 +913,8 @@ func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := a.lxClient().importSource(r.Context(), a.lxPassword(r), input.Script, input.Filename, input.URL, input.Unsafe)
+	u, _ := a.currentUser(r)
+	result, err := a.lxClient().importSource(r.Context(), u, a.sourcePassword(r, u), input.Script, input.Filename, input.URL, input.Unsafe)
 	if err != nil {
 		status := http.StatusBadGateway
 		if result.RequireUnsafe || result.DisabledVM {
@@ -943,7 +954,8 @@ func (a *app) toggleSource(w http.ResponseWriter, r *http.Request) {
 		rejected(w, http.StatusBadRequest, "音源 ID 无效。")
 		return
 	}
-	if err := a.lxClient().toggleSource(r.Context(), a.lxPassword(r), input.ID, input.Enabled, input.Unsafe); err != nil {
+	u, _ := a.currentUser(r)
+	if err := a.lxClient().toggleSource(r.Context(), u, a.sourcePassword(r, u), input.ID, input.Enabled, input.Unsafe); err != nil {
 		lxFailure(w, err)
 		return
 	}
@@ -960,9 +972,8 @@ func (a *app) onlineEndpoint(action string) http.HandlerFunc {
 		case "sources":
 			a.listSources(w, r)
 		case "import", "toggle":
-			if _, ok := a.requireAdmin(w, r); !ok {
-				return
-			}
+			// Any logged-in user manages their own sources (login is
+			// enforced globally); admin manages public sources.
 			if action == "import" {
 				a.importSource(w, r)
 			} else {

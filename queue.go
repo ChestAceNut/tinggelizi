@@ -238,7 +238,11 @@ func (a *app) resolveQueueItemBackground(s *browserSession, item queueItem) {
 				q.Status = "resolving"
 			}
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		bg := context.Background()
+		if u, ok := a.lxIdentityForOwner(s.owner); ok {
+			bg = withUser(bg, u)
+		}
+		ctx, cancel := context.WithTimeout(bg, 90*time.Second)
 		defer cancel()
 		entry := songEntry{song: lxSong{ID: item.SongID, Name: item.Name, Singer: item.Artist, Album: item.Album}, raw: item.Raw, duration: item.Duration}
 		quality := item.Quality
@@ -466,7 +470,11 @@ func (a *app) startQueueWatcherLocked(s *browserSession) {
 	if s.watchCancel != nil || s.auth == nil || s.state.Selected == "" || len(s.speakerQueue) == 0 {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	bg := context.Background()
+	if u, ok := a.lxIdentityForOwner(s.owner); ok {
+		bg = withUser(bg, u)
+	}
+	ctx, cancel := context.WithCancel(bg)
 	s.watchGeneration++
 	generation := s.watchGeneration
 	s.watchCancel = cancel

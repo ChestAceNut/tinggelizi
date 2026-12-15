@@ -33,6 +33,10 @@ const userCookie = "tinggelizi_user"
 type userIdentity struct {
 	Name  string `json:"name"`
 	Admin bool   `json:"admin"`
+	// LXToken is the lxserver user session token from login; it lets this
+	// user manage their own custom sources and resolve through them.
+	// Server-side only: never serialized to the browser.
+	LXToken string `json:"-"`
 }
 type userSession struct {
 	user     userIdentity
@@ -44,6 +48,7 @@ type userSession struct {
 // the raw token only ever lives in the browser's HttpOnly cookie.
 type persistedUserSession struct {
 	User     userIdentity `json:"user"`
+	LXToken  string       `json:"lxToken,omitempty"`
 	Expires  int64        `json:"expires"`
 	Remember bool         `json:"remember"`
 }
@@ -98,7 +103,9 @@ func (a *app) ensureUserSessionsLocked() {
 		exp := time.Unix(s.Expires, 0)
 		if s.Remember && s.User.Name != "" && now.Before(exp) {
 			if _, exists := a.userSessions[hash]; !exists {
-				a.userSessions[hash] = userSession{user: s.User, expires: exp, remember: true}
+				u := s.User
+				u.LXToken = s.LXToken
+				a.userSessions[hash] = userSession{user: u, expires: exp, remember: true}
 			}
 		}
 	}
@@ -115,7 +122,7 @@ func (a *app) saveUserSessionsLocked() {
 	now := time.Now()
 	for hash, s := range a.userSessions {
 		if s.remember && now.Before(s.expires) {
-			saved[hash] = persistedUserSession{User: s.user, Expires: s.expires.Unix(), Remember: true}
+			saved[hash] = persistedUserSession{User: s.user, LXToken: s.user.LXToken, Expires: s.expires.Unix(), Remember: true}
 		}
 	}
 	if len(saved) == 0 {
@@ -1026,3 +1033,33 @@ func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 }
 
 var _ = url.Values{}
+
+type userCtxKey struct{}
+
+// withUser carries the logged-in identity (incl. lx token) into background
+// work so source resolution uses that user's own custom sources.
+func withUser(ctx context.Context, u userIdentity) context.Context {
+	return context.WithValue(ctx, userCtxKey{}, u)
+}
+func userFromCtx(ctx context.Context) (userIdentity, bool) {
+	u, ok := ctx.Value(userCtxKey{}).(userIdentity)
+	return u, ok && u.Name != ""
+}
+
+// lxIdentityForOwner finds a live session identity for background work
+// (queue watcher / voice) that only knows the speaker owner username.
+func (a *app) lxIdentityForOwner(owner string) (userIdentity, bool) {
+	if owner == "" {
+		return userIdentity{}, false
+	}
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	a.ensureUserSessionsLocked()
+	now := time.Now()
+	for _, s := range a.userSessions {
+		if s.user.Name == owner && now.Before(s.expires) {
+			return s.user, true
+		}
+	}
+	return userIdentity{Name: owner}, true
+}

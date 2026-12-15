@@ -1493,7 +1493,9 @@ func newBootstrapApp(host string, provider xiaomi, media *mediaStore, lx *lxClie
 			switch r.URL.Path {
 			case "/healthz", "/icon.png", "/favicon.ico", "/api/auth/login", "/api/setup/lx", "/api/auth/lx-status":
 			default:
-				if _, ok := a.currentUser(r); !ok {
+				if u, ok := a.currentUser(r); ok {
+					r = r.WithContext(withUser(r.Context(), u))
+				} else {
 					if strings.HasPrefix(r.URL.Path, "/api/") {
 						rejected(w, http.StatusUnauthorized, "请先登录。")
 					} else {

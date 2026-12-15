@@ -102,6 +102,7 @@ func validateLXLogin(ctx context.Context, client *lxClient, username, password s
 	var res struct {
 		Success  bool   `json:"success"`
 		Username string `json:"username"`
+		Token    string `json:"token"`
 	}
 	_ = json.Unmarshal(body, &res)
 	if status == 200 && res.Success {
@@ -109,7 +110,7 @@ func validateLXLogin(ctx context.Context, client *lxClient, username, password s
 		if name == "" {
 			name = username
 		}
-		return userIdentity{Name: name}, true, nil
+		return userIdentity{Name: name, LXToken: res.Token}, true, nil
 	}
 	return userIdentity{}, false, nil
 }
