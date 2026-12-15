@@ -175,7 +175,7 @@ func (a *app) setupLX(w http.ResponseWriter, r *http.Request) {
 				rejected(w, 403, "请先以管理员登录。")
 				return
 			}
-			if current := a.lxAdminPassword(); current != "" &&
+			if current := a.lxAdminPassword(); current == "" ||
 				subtle.ConstantTimeCompare([]byte(input.CurrentPassword), []byte(current)) != 1 {
 				a.loginFailed(key)
 				rejected(w, 403, "重新配置需要当前洛雪管理员密码。")
@@ -214,6 +214,7 @@ func (a *app) setupLX(w http.ResponseWriter, r *http.Request) {
 	a.lxConfiguredFlag = true
 	a.lxProbeAt = time.Time{}
 	a.lxMu.Unlock()
+	a.revokeAllUserSessions()
 	if user.Admin {
 		a.rememberAdminPassword(input.Password)
 	}

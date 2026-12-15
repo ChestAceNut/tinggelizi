@@ -152,6 +152,9 @@ func (s *browserSession) enqueuePendingLocked(item queueItem) {
 		// the watcher dispatch the newly added pending song.
 		s.speakerQueueFinished = false
 	}
+	if len(s.speakerQueue) >= 1000 {
+		return
+	}
 	s.speakerQueue = append(s.speakerQueue, item)
 }
 

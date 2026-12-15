@@ -122,6 +122,7 @@ type app struct {
 	userSessionsLoaded   bool
 	loginAttempts        map[string][]time.Time
 	bindingStore         *bindingStore
+	favoritesStore       *favoritesStore
 }
 
 // Snapshot order is shared by account and queue responses. Microseconds fit
@@ -231,7 +232,11 @@ func (a *app) clearCredentials() {
 // clearCredentialsFor clears only this account owner's saved session.
 func (a *app) clearCredentialsFor(s *browserSession) {
 	if a.persistedByUser != nil {
-		delete(a.persistedByUser, s.owner)
+		if entry := a.persistedByUser[s.owner]; entry != nil && entry.LoopType != nil {
+			a.persistedByUser[s.owner] = &persistedCredentials{Version: 1, Owner: s.owner, LoopType: entry.LoopType}
+		} else {
+			delete(a.persistedByUser, s.owner)
+		}
 	}
 	if err := saveCredentialsMap(a.credentials, a.persistedByUser); err != nil {
 		log.Printf("mihome credential clear failed: %v", err)
@@ -339,7 +344,7 @@ func (a *app) sessionForUser(ctx context.Context, user userIdentity) *browserSes
 	if cred := a.persistedByUser[user.Name]; cred != nil && cred.ServiceToken != "" {
 		return a.restoreAccount(ctx, user.Name, cred)
 	}
-	if a.legacyPersisted != nil && (user.Admin || a.bindings().userInvolved(user.Name) || !a.bindings().any()) {
+	if a.legacyPersisted != nil && (user.Admin || !a.bindings().any()) {
 		cred := a.legacyPersisted
 		a.legacyPersisted = nil
 		return a.restoreAccount(ctx, user.Name, cred)
@@ -1122,6 +1127,18 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				rejected(w, http.StatusConflict, "音箱选择已变化，请刷新后重试。")
 				return
 			}
+			if input.Action == "volume" {
+				if input.Value < 0 {
+					input.Value = 0
+				}
+				if input.Value > 100 {
+					input.Value = 100
+				}
+			}
+			if input.Action == "seek" && (input.Value < 0 || input.Value > 86400000) {
+				rejected(w, http.StatusBadRequest, "进度无效。")
+				return
+			}
 			if input.Action == "loop" && (input.Value < 0 || input.Value > 3) {
 				rejected(w, http.StatusBadRequest, "循环模式只能是 0 到 3。")
 				return
@@ -1443,6 +1460,8 @@ func newBootstrapApp(host string, provider xiaomi, media *mediaStore, lx *lxClie
 	mux.HandleFunc("POST /api/auth/logout", a.authLogout)
 	mux.HandleFunc("GET /api/auth/me", a.authMe)
 	mux.HandleFunc("GET /api/play-mode", a.playModeEndpoint)
+	mux.HandleFunc("GET /api/favorites", a.favoritesEndpoint)
+	mux.HandleFunc("POST /api/favorites", a.favoritesEndpoint)
 	mux.HandleFunc("POST /api/play-mode", a.playModeEndpoint)
 	mux.HandleFunc("GET /api/auth/users", a.authUsers)
 	mux.HandleFunc("GET "+api+"/bindings", a.bindingsEndpoint)

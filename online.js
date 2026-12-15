@@ -172,7 +172,7 @@
       next.addEventListener('click', () => document.body.dataset.output === 'speaker' ? queueNextOnSpeaker(song, next) : queueSongs([song], next, true));
       const fav = element('button', 'lx-act lx-fav', chartFavorites.has(song.id) ? '♥' : '♡');
       fav.type = 'button'; fav.title = '收藏'; fav.setAttribute('aria-label', `收藏：${song.name}`);
-      fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
+      fav.dataset.searchId = song.id; fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
       fav.addEventListener('click', () => {
         const on = !chartFavorites.has(song.id);
         fav.textContent = on ? '♥' : '♡'; fav.setAttribute('aria-pressed', String(on));
@@ -310,6 +310,7 @@ async function queueNextOnSpeaker(song, button) {
       searchAlert.textContent = '已加入待播：' + data.title;
       window.dispatchEvent(new CustomEvent('mihome-notice', { detail: searchAlert.textContent }));
     } catch (error) {
+      window.dispatchEvent(new CustomEvent('speaker-queue-optimistic-clear', { detail: { selectedDevice: deviceId } }));
       explain(searchAlert, error);
     } finally {
       button.disabled = false;
@@ -898,7 +899,11 @@ async function queueNextOnSpeaker(song, button) {
   let chartFavorites = new Set();
   window.addEventListener('favorites-changed', (event) => {
     chartFavorites = new Set(event.detail?.searchIds || []);
-    if (chartSongs.length) renderChartPage();
+    document.querySelectorAll('.lx-fav,.chart-fav').forEach((button) => {
+      const on = chartFavorites.has(button.dataset.searchId);
+      button.textContent = on ? '♥' : '♡';
+      button.setAttribute('aria-pressed', String(on));
+    });
   });
   window.dispatchEvent(new Event('favorites-request'));
 
@@ -1083,7 +1088,7 @@ async function queueNextOnSpeaker(song, button) {
       fav.type = 'button';
       fav.title = '收藏';
       fav.setAttribute('aria-label', `收藏：${song.name}`);
-      fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
+      fav.dataset.searchId = song.id; fav.setAttribute('aria-pressed', String(chartFavorites.has(song.id)));
       fav.addEventListener('click', () => {
         const on = !chartFavorites.has(song.id);
         fav.textContent = on ? '♥' : '♡';

@@ -310,12 +310,12 @@ func (a *app) canAccess(u userIdentity, deviceID string) bool {
 	if deviceID == "" {
 		return false
 	}
-	if u.Admin {
-		return true
-	}
 	b, ok := a.bindings().get(deviceID)
 	if !ok {
 		return false
+	}
+	if u.Admin {
+		return true
 	}
 	if b.Owner == u.Name {
 		return true
@@ -432,7 +432,46 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-func (a *app) loginRateLimited(key string) bool {
+func (a *app) loginRateLimited(key string) bool { return a.rateLimited(key, 10) }
+func (a *app) rateLimited(key string, limit int) bool {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	if a.loginAttempts == nil {
+		a.loginAttempts = map[string][]time.Time{}
+	}
+	now := time.Now()
+	if len(a.loginAttempts) > 4096 {
+		for k, ts := range a.loginAttempts {
+			fresh := false
+			for _, t := range ts {
+				if now.Sub(t) < 5*time.Minute {
+					fresh = true
+				}
+			}
+			if !fresh {
+				delete(a.loginAttempts, k)
+			}
+		}
+	}
+	kept := a.loginAttempts[key][:0]
+	for _, t := range a.loginAttempts[key] {
+		if now.Sub(t) < 5*time.Minute {
+			kept = append(kept, t)
+		}
+	}
+	a.loginAttempts[key] = kept
+	return len(kept) >= limit
+}
+func (a *app) loginFailed(key string) {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	if a.loginAttempts == nil {
+		a.loginAttempts = map[string][]time.Time{}
+	}
+	a.loginAttempts[key] = append(a.loginAttempts[key], time.Now())
+}
+
+func (a *app) rateAllowed(key string, limit int) bool {
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
 	if a.loginAttempts == nil {
@@ -445,16 +484,12 @@ func (a *app) loginRateLimited(key string) bool {
 			kept = append(kept, t)
 		}
 	}
-	a.loginAttempts[key] = kept
-	return len(kept) >= 10
-}
-func (a *app) loginFailed(key string) {
-	a.authMu.Lock()
-	defer a.authMu.Unlock()
-	if a.loginAttempts == nil {
-		a.loginAttempts = map[string][]time.Time{}
+	if len(kept) >= limit {
+		a.loginAttempts[key] = kept
+		return false
 	}
-	a.loginAttempts[key] = append(a.loginAttempts[key], time.Now())
+	a.loginAttempts[key] = append(kept, now)
+	return true
 }
 
 func (a *app) authLogin(w http.ResponseWriter, r *http.Request) {
@@ -635,6 +670,14 @@ func (a *app) revokeOtherUserSessions(currentToken string, user userIdentity) {
 // need that password only as the lxserver admin API credential; when it is
 // not saved yet the client is asked for it once (needsAdminPassword) and it
 // is validated and remembered server-side, exactly like the sharing picker.
+func (a *app) revokeAllUserSessions() {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	a.ensureUserSessionsLocked()
+	a.userSessions = map[string]userSession{}
+	a.saveUserSessionsLocked()
+}
+
 func (a *app) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	user, ok := a.requireUser(w, r)
 	if !ok {
@@ -910,13 +953,44 @@ func (a *app) knownDevices() []speaker {
 	return out
 }
 
+func (a *app) revokeSpeakerRuntime(deviceID string) {
+	a.mu.Lock()
+	sessions := make([]*browserSession, 0, len(a.sessions))
+	for _, s := range a.sessions {
+		sessions = append(sessions, s)
+	}
+	for name, id := range a.selectedByUser {
+		if id == deviceID && !a.canAccess(userIdentity{Name: name}, deviceID) {
+			delete(a.selectedByUser, name)
+		}
+	}
+	a.mu.Unlock()
+	for _, s := range sessions {
+		if !s.mu.TryLock() {
+			continue
+		}
+		if s.state.Selected == deviceID {
+			s.stopQueueWatcher()
+			s.stopVoiceLoop()
+			s.speakerQueue, s.speakerIndex, s.speakerAudioID = nil, -1, ""
+			s.speakerQueueStopped, s.speakerQueueFinished = false, false
+			s.selectionGeneration++
+		}
+		s.mu.Unlock()
+	}
+}
+
 func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 	u, ok := a.requireUser(w, r)
 	if !ok {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, 200, map[string]any{"devices": a.visibleDevices(u, a.sessionForUser(r.Context(), u).snapshotFor(a, u).Devices), "user": u})
+		s := a.sessionForUser(r.Context(), u)
+		s.mu.Lock()
+		devices := s.snapshotFor(a, u).Devices
+		s.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"devices": devices, "user": u})
 		return
 	}
 	var input struct {
@@ -956,6 +1030,31 @@ func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 		}
 		sort.Strings(out)
 		return out
+	}
+	if input.Action == "share" || input.Action == "transfer" || (input.Action == "bind" && u.Admin && input.To != "") {
+		names, err := a.lxUserNames(r.Context())
+		if err != nil {
+			rejected(w, 409, "无法验证洛雪用户列表。")
+			return
+		}
+		valid := map[string]bool{}
+		for _, n := range names {
+			valid[n] = true
+		}
+		targets := input.Users
+		if input.Action != "share" {
+			targets = []string{strings.TrimSpace(input.To)}
+		}
+		for _, n := range targets {
+			if !valid[strings.TrimSpace(n)] {
+				rejected(w, 400, "目标用户不存在。")
+				return
+			}
+		}
+		if len(input.Users) > 100 {
+			rejected(w, 400, "共享用户太多。")
+			return
+		}
 	}
 	switch input.Action {
 	case "bind": // claim a speaker from your own MiHome account
@@ -1019,7 +1118,12 @@ func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 			rejected(w, 500, "保存绑定失败。")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "devices": a.visibleDevices(u, a.knownDevices())})
+		a.revokeSpeakerRuntime(input.DeviceID)
+		s := a.sessionForUser(r.Context(), u)
+		s.mu.Lock()
+		devices := s.snapshotFor(a, u).Devices
+		s.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true, "devices": devices})
 		return
 	default:
 		rejected(w, 400, "未知绑定操作。")
@@ -1029,7 +1133,14 @@ func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 		rejected(w, 500, "保存绑定失败。")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "devices": a.visibleDevices(u, a.knownDevices())})
+	if input.Action != "bind" {
+		a.revokeSpeakerRuntime(input.DeviceID)
+	}
+	s := a.sessionForUser(r.Context(), u)
+	s.mu.Lock()
+	devices := s.snapshotFor(a, u).Devices
+	s.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": true, "devices": devices})
 }
 
 var _ = url.Values{}

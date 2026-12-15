@@ -116,6 +116,8 @@
   let playback = null;
   let polling = false;
   let volumeLevel = 30;
+  let volumePendingUntil = 0;
+  const clampVolume = (v) => Math.max(0, Math.min(100, Number(v) || 0));
   let lastTitle = '';
   let stateLoaded = false;
   let routedStep = '';
@@ -243,7 +245,7 @@
     miSeek.style.setProperty('--fill', `${duration > 0 ? 100 * position / duration : 0}%`);
     if (status && Number.isFinite(status.queueLoopType)) miLoop.value = String(status.queueLoopType);
     else if (status && Number.isFinite(status.loopType)) miLoop.value = String(status.loopType);
-    if (status && Number.isFinite(status.volume)) volumeLevel = status.volume;
+    if (status && Number.isFinite(status.volume) && Date.now() > volumePendingUntil) volumeLevel = clampVolume(status.volume);
     miVolume.value = volumeLevel;
     paintVolumeValue();
     if (status?.title) lastTitle = status.title;
@@ -274,7 +276,7 @@
     chip.dataset.stage = reauthorizing ? 'reauthorizing' : account.stage;
     chip.textContent = reauthorizing ? '更新授权中' : { signed_out: '未登录', waiting: '等待扫码', connected: '已登录', expired: '已失效', error: '未完成' }[account.stage];
     $('mi-qr').hidden = !showQR;
-    const src = `/api/mihome/qr?v=${account.expires}`;
+    const src = `/api/mihome/qr?v=${encodeURIComponent(account.expires || '')}`;
     if (showQR && qr.getAttribute('src') !== src) qr.setAttribute('src', src);
     if (!showQR) qr.removeAttribute('src');
     qr.alt = reauthorizing ? '更新米家授权二维码' : '米家登录二维码';
@@ -470,7 +472,7 @@
     if (status && !acceptSnapshot(status)) return;
     playback = status && typeof status === 'object' ? status : null;
     if (playback && Number.isFinite(playback.volume)) {
-      volumeLevel = playback.volume;
+      volumeLevel = clampVolume(playback.volume);
       window.dispatchEvent(new CustomEvent('speaker-volume', { detail: { value: volumeLevel, origin: 'status' } }));
     }
     if (playback?.title) lastTitle = playback.title;
@@ -602,7 +604,13 @@
   }
 
   accountChannel?.addEventListener('message', (event) => {
-    if (event.data?.type === 'account-changed') readState();
+    if (event.data?.type !== 'account-changed') return;
+    fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(d => {
+      me = d?.user || null;
+      window.dispatchEvent(new CustomEvent('tinggelizi-auth', { detail: me }));
+      paint();
+    }).catch(() => {});
+    readState();
   });
 
   voice.addEventListener('change', async () => {
@@ -619,7 +627,7 @@
   miToggle.addEventListener('click', () => performControl(playback?.status === 1 ? 'pause' : 'play'));
   $('mi-prev').addEventListener('click', () => performControl('prev'));
   $('mi-next').addEventListener('click', () => performControl('next'));
-  miLoop.addEventListener('change', () => performControl('loop', Number(miLoop.value)));
+  miLoop.addEventListener('change', () => { window.dispatchEvent(new CustomEvent('tinggelizi-loop-mode', { detail: Number(miLoop.value) })); performControl('loop', Number(miLoop.value)); });
   miSeek.addEventListener('input', () => {
     miElapsed.textContent = clock(miSeek.value);
     miSeek.style.setProperty('--fill', `${100 * Number(miSeek.value) / Math.max(1, Number(miSeek.max))}%`);
@@ -628,7 +636,8 @@
     if (!miSeek.disabled) performControl('seek', Math.round(Number(miSeek.value)));
   });
   miVolume.addEventListener('input', () => {
-    volumeLevel = Number(miVolume.value);
+    volumeLevel = clampVolume(miVolume.value);
+    volumePendingUntil = Date.now() + 1500;
     paintVolumeValue();
     window.dispatchEvent(new CustomEvent('speaker-volume', { detail: { value: volumeLevel, origin: 'device' } }));
     clearTimeout(sendVolume);
@@ -642,8 +651,8 @@
   window.addEventListener('speaker-volume', (event) => {
     const { value, origin } = event.detail || {};
     if (origin !== 'bottom' || !Number.isFinite(value)) return;
-    volumeLevel = value;
-    miVolume.value = value;
+    volumeLevel = clampVolume(value); volumePendingUntil = Date.now() + 1500;
+    miVolume.value = volumeLevel;
     paintVolumeValue();
   });
   window.addEventListener('mihome-open', () => { readState(); pollPlayback(); });

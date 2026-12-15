@@ -103,17 +103,20 @@ func (a *app) lxEndpoint(action string) http.HandlerFunc {
 		a.lxConfiguredFlag = true
 		a.lxProbeAt = time.Time{}
 		a.lxMu.Unlock()
+		if c, err := r.Cookie(userCookie); err == nil {
+			if u, ok := a.currentUser(r); ok {
+				a.revokeOtherUserSessions(c.Value, u)
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "address": client.base.String()})
 	}
 }
 
-// sourcePassword: only admin (public sources) or unsafe-VM scripts need
-// the lxserver admin password; normal users act with their login token.
 func (a *app) sourcePassword(r *http.Request, u userIdentity) string {
 	if u.Admin {
 		return a.lxPassword(r)
 	}
-	return a.lxAdminPassword()
+	return ""
 }
 
 func (a *app) lxPassword(r *http.Request) string {
@@ -275,6 +278,11 @@ func (a *app) populatePlaybackTitle(ctx context.Context, status *playback, auth 
 }
 
 func (a *app) searchSongs(w http.ResponseWriter, r *http.Request) {
+	u, _ := a.currentUser(r)
+	if !a.rateAllowed("search|"+u.Name+"|"+clientIP(r), 300) {
+		rejected(w, http.StatusTooManyRequests, "搜索太频繁，请稍后再试。")
+		return
+	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if query == "" || len(query) > 120 {
 		rejected(w, http.StatusBadRequest, "请输入 1 到 120 个字符的搜索词。")
@@ -696,8 +704,16 @@ func withSongSource(raw json.RawMessage, source string) json.RawMessage {
 func (a *app) lyrics(w http.ResponseWriter, r *http.Request) {
 	fallbackTitle, remoteCover := strings.TrimSpace(r.URL.Query().Get("title")), ""
 	if audioID := r.URL.Query().Get("audioId"); audioID != "" {
+		if len(audioID) > 128 {
+			rejected(w, http.StatusBadRequest, "参数无效。")
+			return
+		}
 		user, ok := a.requireUser(w, r)
 		if !ok {
+			return
+		}
+		if device := a.selectedDevice(user); device == "" || !a.canAccess(user, device) {
+			rejected(w, http.StatusForbidden, "音箱未共享给你。")
 			return
 		}
 		s := a.targetSession(r.Context(), user, a.selectedDevice(user))
@@ -851,11 +867,12 @@ func (a *app) proxyCover(w http.ResponseWriter, r *http.Request, raw string) {
 	}
 	defer res.Body.Close()
 	contentType := res.Header.Get("Content-Type")
-	if res.StatusCode != http.StatusOK || !strings.HasPrefix(contentType, "image/") {
+	if res.StatusCode != http.StatusOK || !strings.HasPrefix(contentType, "image/") || strings.HasPrefix(contentType, "image/svg") {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	_, _ = io.CopyN(w, res.Body, 10<<20)
 }
@@ -871,6 +888,10 @@ func (a *app) listSources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
+	if u, ok := a.currentUser(r); !ok || !a.rateAllowed("import|"+u.Name, 20) {
+		rejected(w, http.StatusTooManyRequests, "导入太频繁，请稍后再试。")
+		return
+	}
 	var input struct {
 		URL      string `json:"url"`
 		Script   string `json:"script"`
@@ -908,13 +929,18 @@ func (a *app) importSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		u, err := url.Parse(input.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+			strings.EqualFold(u.Hostname(), "localhost") || strings.EqualFold(u.Hostname(), "metadata.google.internal") {
+			rejected(w, http.StatusBadRequest, "只支持 http(s) 音源脚本地址。")
+			return
+		}
+		if ip := net.ParseIP(u.Hostname()); ip != nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()) {
 			rejected(w, http.StatusBadRequest, "只支持 http(s) 音源脚本地址。")
 			return
 		}
 	}
 	u, _ := a.currentUser(r)
-	result, err := a.lxClient().importSource(r.Context(), u, a.sourcePassword(r, u), input.Script, input.Filename, input.URL, input.Unsafe)
+	result, err := a.lxClient().importSource(r.Context(), u, a.sourcePassword(r, u), input.Script, input.Filename, input.URL, input.Unsafe && u.Admin)
 	if err != nil {
 		status := http.StatusBadGateway
 		if result.RequireUnsafe || result.DisabledVM {
@@ -955,7 +981,7 @@ func (a *app) toggleSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, _ := a.currentUser(r)
-	if err := a.lxClient().toggleSource(r.Context(), u, a.sourcePassword(r, u), input.ID, input.Enabled, input.Unsafe); err != nil {
+	if err := a.lxClient().toggleSource(r.Context(), u, a.sourcePassword(r, u), input.ID, input.Enabled, input.Unsafe && u.Admin); err != nil {
 		lxFailure(w, err)
 		return
 	}
