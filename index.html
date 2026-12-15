@@ -1664,20 +1664,18 @@ img,svg,video { max-width:100%; }
     function unifiedEntries() {
       const entries = [];
       const status = state.speakerStatus;
-      const pending = state.speakerQueue.filter((entry) => entry.pending);
       const queuedCurrent = state.speakerQueue.find((entry) => entry.current);
       const statusName = status?.name || status?.title || '';
       const externalCurrent = !state.queueFinished && !state.queueStopped && speakerMode() && statusName && (!queuedCurrent || (status.audioId && queuedCurrent.audioId && status.audioId !== queuedCurrent.audioId));
-      if (speakerMode() || pending.length || state.optimisticQueue.length) {
+      if (speakerMode() || state.speakerQueue.length || state.optimisticQueue.length) {
         if (externalCurrent) {
           entries.push({ kind: 'speaker', index: -2, name: status.name || status.title, artist: status.artist || '', album: status.album || '', cover: status.cover || '', seconds: (status.durationMs || 0) / 1000, current: true, external: true });
-        } else if (queuedCurrent && (speakerMode() || pending.length)) {
-          entries.push({ kind: 'speaker', index: queuedCurrent.index, queueId: queuedCurrent.queueId, name: queuedCurrent.name || queuedCurrent.title, artist: queuedCurrent.artist || '', album: queuedCurrent.album || '', cover: queuedCurrent.cover || '', seconds: (queuedCurrent.durationMs || 0) / 1000, current: true, status: queuedCurrent.status || 'ready' });
-        } else if (!state.queueFinished && !state.queueStopped && speakerMode() && statusName) {
-          entries.push({ kind: 'speaker', index: -2, name: status.name || status.title, artist: status.artist || '', album: status.album || '', cover: status.cover || '', seconds: (status.durationMs || 0) / 1000, current: true, external: true });
         }
-        for (const entry of pending) {
-          entries.push({ kind: 'speaker', index: entry.index, queueId: entry.queueId, name: entry.name || entry.title, artist: entry.artist || '', album: entry.album || '', cover: entry.cover || '', seconds: (entry.durationMs || 0) / 1000, current: false, status: entry.status || 'ready', resolveErr: entry.resolveErr || '' });
+        // Full queue in original order, current highlighted in place.
+        // Showing only current+pending made shuffle jumps look like
+        // earlier songs were deleted.
+        for (const entry of state.speakerQueue) {
+          entries.push({ kind: 'speaker', index: entry.index, queueId: entry.queueId, name: entry.name || entry.title, artist: entry.artist || '', album: entry.album || '', cover: entry.cover || '', seconds: (entry.durationMs || 0) / 1000, current: Boolean(entry.current) && !externalCurrent, status: entry.status || 'ready', resolveErr: entry.resolveErr || '' });
         }
         for (const entry of state.optimisticQueue) {
           entries.push({ kind: 'speaker', index: -3, name: entry.name, artist: entry.artist || '', album: entry.album || '', cover: entry.cover || '', seconds: entry.seconds || 0, current: false, status: 'pending', optimistic: true });
@@ -1978,8 +1976,7 @@ img,svg,video { max-width:100%; }
       const index = state.queue.indexOf(state.current);
       if (state.loopType === 0 && index >= 0) { select(state.current); return; }
       if (state.loopType === 3 && state.queue.length > 1) {
-        const pending = direction > 0 ? state.queue.slice(index + 1) : [];
-        const pool = pending.length ? pending : state.queue.filter((id) => id !== state.current);
+        const pool = state.queue.filter((id) => id !== state.current);
         select(pool[Math.floor(Math.random() * pool.length)]);
         return;
       }

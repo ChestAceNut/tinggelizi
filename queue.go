@@ -367,6 +367,23 @@ func (t *advanceTracker) observe(status *playback, fallbackDuration int64) bool 
 	return false
 }
 
+// shuffleQueueTarget picks any song in the full queue except current.
+// Shuffle must never shrink the pool to songs after current: jumping to
+// #100 of 300 previously hid the first 99 and excluded them forever.
+func shuffleQueueTarget(index, queueLen int, pick func(int) int) int {
+	if queueLen <= 1 || pick == nil {
+		return -1
+	}
+	if index < 0 || index >= queueLen {
+		return pick(queueLen)
+	}
+	target := pick(queueLen - 1)
+	if target >= index {
+		target++
+	}
+	return target
+}
+
 // nextQueueTarget picks the item to advance to, honouring 听个栗子's
 // desired loop mode (official values: 0 single, 1 list, 2 order,
 // 3 shuffle). -1 means stop. Sequential/order mode never wraps: at the
@@ -378,25 +395,17 @@ func nextQueueTarget(index, queueLen, loopType int, pick func(int) int) int {
 	if !validLoopType(loopType) {
 		loopType = loopOrder
 	}
+	if loopType == loopShuffle {
+		return shuffleQueueTarget(index, queueLen, pick)
+	}
 	if index < 0 {
 		return 0 // external song ended; pending starts at the head
 	}
 	if index+1 < queueLen {
-		if loopType == loopShuffle && queueLen-index-1 > 1 && pick != nil {
-			return index + 1 + pick(queueLen-index-1)
-		}
 		return index + 1
 	}
-	// At the last item.
 	if loopType == loopList && queueLen > 1 {
 		return 0
-	}
-	if loopType == loopShuffle && queueLen > 1 && pick != nil {
-		target := pick(queueLen - 1)
-		if target >= index {
-			target++
-		}
-		return target
 	}
 	return -1
 }
@@ -417,11 +426,11 @@ func manualQueueTarget(index, queueLen, loopType, direction int, pick func(int) 
 		}
 		return -1
 	}
+	if loopType == loopShuffle {
+		return shuffleQueueTarget(index, queueLen, pick)
+	}
 	if direction > 0 {
 		if index+1 < queueLen {
-			if loopType == loopShuffle && queueLen-index-1 > 1 && pick != nil {
-				return index + 1 + pick(queueLen-index-1)
-			}
 			return index + 1
 		}
 		switch loopType {
@@ -431,14 +440,6 @@ func manualQueueTarget(index, queueLen, loopType, direction int, pick func(int) 
 			}
 		case loopSingle:
 			return index
-		case loopShuffle:
-			if queueLen > 1 && pick != nil {
-				target := pick(queueLen - 1)
-				if target >= index {
-					target++
-				}
-				return target
-			}
 		}
 		return -1
 	}
@@ -452,10 +453,6 @@ func manualQueueTarget(index, queueLen, loopType, direction int, pick func(int) 
 		}
 	case loopSingle:
 		return index
-	case loopShuffle:
-		if queueLen > 1 && pick != nil {
-			return 1 + pick(queueLen-1)
-		}
 	}
 	return -1
 }
@@ -694,9 +691,20 @@ func (a *app) advanceSpeakerQueue(ctx context.Context, s *browserSession, auth *
 				queueLen := len(s.speakerQueue)
 				s.mu.Unlock()
 				if loopType == loopShuffle {
-					// Skip in queue order; do not wrap back to songs
-					// already tried in this advance.
-					target = nextQueueTarget(target, queueLen, loopOrder, nil)
+					// Pick another untried song from the full queue.
+					s.mu.Lock()
+					var pool []int
+					for i, q := range s.speakerQueue {
+						if !tried[q.QueueID] {
+							pool = append(pool, i)
+						}
+					}
+					s.mu.Unlock()
+					if len(pool) == 0 {
+						target = -1
+					} else {
+						target = pool[int(time.Now().UnixNano()%int64(len(pool)))]
+					}
 				} else {
 					target = nextQueueTarget(target, queueLen, loopType, nil)
 				}
