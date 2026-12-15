@@ -520,6 +520,7 @@ img,svg,video { max-width:100%; }
 .password-cancel { border:1px solid var(--line); color:var(--muted); }
 .password-submit { background:var(--accent); color:#fff; font-weight:600; }
 .password-submit:disabled { opacity:.55; }
+.pw-wrap{position:relative;display:block}.pw-wrap input{padding-right:48px!important}.pw-eye{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;background:none;color:#8a7663;display:grid;place-items:center;cursor:pointer;border-radius:8px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}.pw-eye:hover,.pw-eye:active{color:#c65a2e;background:none}.lx-auth .pw-wrap{flex:1;min-width:0}
 </style>
   <link rel="stylesheet" href="./mihome.css?v=20261215rename1">
 </head>
@@ -2530,7 +2531,7 @@ img,svg,video { max-width:100%; }
   const pwError = document.getElementById('password-error');
   const pwAdminWrap = document.getElementById('password-admin-wrap');
   const pwSubmit = document.getElementById('password-submit');
-  const clearPasswords = () => { for (const id of ['password-old','password-new','password-confirm','password-admin']) document.getElementById(id).value = ''; };
+  const clearPasswords = () => { for (const id of ['password-old','password-new','password-confirm','password-admin']) { const el = document.getElementById(id); el.value = ''; el._pwReset?.(); } };
   const closePassword = () => { pwModal.hidden = true; clearPasswords(); pwError.textContent = ''; pwError.classList.remove('ok'); pwAdminWrap.hidden = true; };
   const openPassword = () => {
     close(false);
@@ -2595,5 +2596,5 @@ img,svg,video { max-width:100%; }
     wrap.hidden = false;
   });
 })();
-</script></body>
+</script><script>(()=>{const eye='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',off='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 8 10 8a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/></svg>';document.querySelectorAll('input[type="password"]').forEach(inp=>{if(inp.dataset.pwToggle)return;inp.dataset.pwToggle='1';const wrap=document.createElement('span');wrap.className='pw-wrap';inp.parentNode.insertBefore(wrap,inp);wrap.appendChild(inp);const btn=document.createElement('button');btn.type='button';btn.className='pw-eye';btn.innerHTML=eye;btn.setAttribute('aria-label','显示密码');btn.setAttribute('aria-pressed','false');btn.title='显示密码';const set=show=>{inp.type=show?'text':'password';btn.innerHTML=show?off:eye;btn.setAttribute('aria-label',show?'隐藏密码':'显示密码');btn.title=show?'隐藏密码':'显示密码';btn.setAttribute('aria-pressed',String(show))};inp._pwReset=()=>set(false);btn.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();set(inp.type==='password');inp.focus()});wrap.appendChild(btn)})})();</script></body>
 </html>
