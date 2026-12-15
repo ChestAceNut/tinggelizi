@@ -559,7 +559,6 @@ body[data-view="online"] .lx-results #lx-songs { flex:1; min-height:0; overflow-
 body[data-view="online"] #lx-detail { flex:1; min-height:0; display:flex; flex-direction:column; }
 body[data-view="online"] #lx-detail[hidden] { display:none !important; }
 body[data-view="online"] #lx-detail:has(>.lx-singer-entry) { flex:none; }
-body[data-view="online"] .lx-search-card:has(#lx-detail:not([hidden])>:not(.lx-singer-entry)) .lx-results { display:none; }
 body[data-view="online"] #lx-detail .lx-back, body[data-view="online"] #lx-detail .lx-detail-head, body[data-view="online"] #lx-detail .lx-pagination { flex:none; }
 body[data-view="online"] #lx-detail .pl-detail-songs { flex:1; min-height:0; max-height:none; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-right:5px; }
 body[data-view="playlists"] #pl-detail { display:flex; flex-direction:column; overflow:hidden; }

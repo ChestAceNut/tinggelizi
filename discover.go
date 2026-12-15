@@ -602,12 +602,24 @@ func (a *app) playlistDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	total, _ := strconv.Atoi(text(meta["total"]))
+	limit, _ := strconv.Atoi(text(meta["limit"]))
 	songs := a.storeSongs(entry.entity.Source, list, 0)
 	if total < len(songs) {
 		total = len(songs)
 	}
+	// Page size is the platform limit, not len(list): a short final page
+	// must not look like more pages, and total==0 with a full page must
+	// not truncate. Platforms ignoring page are deduped by the client.
+	hasMore := false
+	if len(list) > 0 {
+		if limit > 0 {
+			hasMore = len(list) >= limit && (total == 0 || page*limit < total)
+		} else {
+			hasMore = total > page*len(list)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"playlist": playlist, "songs": songs, "page": page, "total": total,
-		"hasMore": len(list) > 0 && total > page*len(list),
+		"hasMore": hasMore,
 	})
 }

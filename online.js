@@ -800,7 +800,13 @@ async function queueNextOnSpeaker(song, button) {
     // (dedupe guards platforms ignoring page), paginate locally.
     const seen = new Set(); const all = []; let entity = item;
     for (let page = 1; page <= 10; page++) {
-      const data = await request(`playlist?id=${encodeURIComponent(item.id)}&page=${page}`);
+      let data;
+      try {
+        data = await request(`playlist?id=${encodeURIComponent(item.id)}&page=${page}`);
+      } catch (error) {
+        if (page > 1 && all.length) break; // keep gathered songs
+        throw error;
+      }
       if (token !== undefined && token !== searchSeq && token !== plSeq) return null;
       entity = data.playlist || entity;
       const list = Array.isArray(data.songs) ? data.songs : [];
@@ -809,6 +815,21 @@ async function queueNextOnSpeaker(song, button) {
       if (!data.hasMore || !added) break;
     }
     return { entity, list: all };
+  }
+
+  function renderDetailState(box, message, backLabel, onBack, onRetry) {
+    const back = element('button', 'lx-back', backLabel);
+    back.type = 'button';
+    back.addEventListener('click', onBack);
+    const nodes = [back, element('p', 'lx-empty', message)];
+    if (onRetry) {
+      const retry = element('button', 'lx-act', '重试');
+      retry.type = 'button';
+      retry.addEventListener('click', onRetry);
+      nodes.push(retry);
+    }
+    box.replaceChildren(...nodes);
+    box.hidden = false;
   }
 
   function renderDetailInto(box, item, entity, list, backLabel, onBack) {
@@ -831,6 +852,8 @@ async function queueNextOnSpeaker(song, button) {
     const playSpeaker = element('button', 'lx-act', '推送小爱播放全部');
     playSpeaker.type = 'button';
     playSpeaker.addEventListener('click', () => pushAllSpeaker(list, playSpeaker));
+    playLocal.disabled = !list.length;
+    playSpeaker.disabled = !list.length;
     actions.append(playLocal, playSpeaker);
     meta.append(actions);
     head.append(coverBox(entity, item.kind === 'singer'), meta);
@@ -863,21 +886,24 @@ async function queueNextOnSpeaker(song, button) {
     const token = ++searchSeq;
     status.textContent = '加载中…';
     searchAlert.textContent = '';
+    nav.detail = { kind: item.kind, entity: item };
+    nav.returnTo = returnTo || nav.returnTo || null;
+    const backLabel = item.kind === 'chart' ? '← 返回排行榜' : nav.returnTo?.type === 'song' ? '← 返回歌曲搜索' : '← 返回搜索结果';
+    pagination.hidden = true;
+    playAll.hidden = true;
+    renderDetailState(detailBox, `正在加载「${item.name || ''}」…`, backLabel, goBackFromDetail);
     try {
       const result = await fetchEntitySongs(item, token);
       if (!result || token !== searchSeq) return;
       const { entity, list } = result;
       nav.detail = { kind: item.kind, entity };
-      nav.returnTo = returnTo || null;
       if (item.kind === 'singer' || item.kind === 'album' || item.kind === 'playlist') {
         nav.type = item.kind;
         if (item.source && labels[item.source]) nav.source = item.source;
         query.value = entity.name || item.name || query.value;
         paintNav();
       }
-      renderDetailInto(detailBox, item, entity, list,
-        item.kind === 'chart' ? '← 返回排行榜' : nav.returnTo?.type === 'song' ? '← 返回歌曲搜索' : '← 返回搜索结果',
-        goBackFromDetail);
+      renderDetailInto(detailBox, item, entity, list, backLabel, goBackFromDetail);
       songs.replaceChildren();
       empty.hidden = true;
       nav.page = 1;
@@ -889,6 +915,8 @@ async function queueNextOnSpeaker(song, button) {
       if (token !== searchSeq) return;
       status.textContent = '加载失败';
       explain(searchAlert, error);
+      renderDetailState(detailBox, '加载失败，请重试或返回。', backLabel, goBackFromDetail,
+        () => openEntity(item, nav.returnTo));
     }
   }
 
@@ -1287,20 +1315,21 @@ async function queueNextOnSpeaker(song, button) {
     const token = ++plSeq;
     plEls.alert.textContent = '';
     plEls.browse.hidden = true;
-    plEls.detail.hidden = false;
-    plEls.detail.replaceChildren(element('p', 'lx-empty', '正在加载歌单…'));
+    const backToBrowse = () => {
+      plEls.detail.hidden = true;
+      plEls.browse.hidden = false;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+    renderDetailState(plEls.detail, `正在加载「${item.name || '歌单'}」…`, '← 返回歌单', backToBrowse);
     try {
       const result = await fetchEntitySongs(item, token);
       if (!result || token !== plSeq) return;
-      renderDetailInto(plEls.detail, item, result.entity, result.list, '← 返回歌单', () => {
-        plEls.detail.hidden = true;
-        plEls.browse.hidden = false;
-        window.scrollTo({ top: 0, behavior: 'auto' });
-      });
+      renderDetailInto(plEls.detail, item, result.entity, result.list, '← 返回歌单', backToBrowse);
     } catch (error) {
       if (token !== plSeq) return;
-      plEls.detail.replaceChildren(element('p', 'lx-empty', '加载失败'));
       explain(plEls.alert, error);
+      renderDetailState(plEls.detail, '加载失败，请重试或返回。', '← 返回歌单', backToBrowse,
+        () => openPlaylistDetail(item));
     }
   }
   window.addEventListener('playlists-open', () => {
