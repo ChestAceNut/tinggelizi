@@ -169,7 +169,13 @@ input[type="range"]:disabled { opacity:.4; cursor:default; }
 .np-close:hover,.np-output:hover { background:var(--soft); color:var(--ink); }
 .np-close .ico,.np-output .ico { width:20px; height:20px; }
 .np-artist { margin:6px 0 0; color:var(--muted); font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.np-controls { flex:none; width:min(640px,100%); margin:8px auto 0; }
+.np-controls { flex:none; width:min(780px,100%); margin:8px auto 0; }
+.np-controls .transport { flex-wrap:wrap; }
+.np-volume { display:flex; align-items:center; gap:6px; }
+.np-volume input { width:110px; }
+.np-vol-label { font-size:12px; color:var(--muted); white-space:nowrap; }
+body[data-view="now"] .queue-pop { bottom:calc(118px + env(safe-area-inset-bottom)); }
+@media(max-width:680px) { .np-controls .transport { gap:12px; } .np-volume input { width:92px; } .np-vol-label { display:none; } body[data-view="now"] .queue-pop { bottom:calc(128px + env(safe-area-inset-bottom)); } .np-queue-open { font-size:13px !important; } }
 .np-controls .transport { gap:26px; }
 .np-controls .transport .play { width:56px; height:56px; }
 .np-controls .transport .play .ico { width:22px; height:22px; }
@@ -825,6 +831,8 @@ img,svg,video { max-width:100%; }
             <button class="icon-button play" type="button" id="np-play" aria-label="播放"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></button>
             <button class="icon-button" type="button" id="np-next" aria-label="下一首"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
             <button class="mode-button" type="button" id="np-mode" aria-label="切换播放模式"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><span data-mode-label>顺序播放</span></button>
+            <div class="np-volume"><span class="np-vol-label" id="np-vol-label">本机音量</span><button class="icon-button" id="np-mute" type="button" aria-label="静音" aria-pressed="false" title="静音"><svg class="ico" aria-hidden="true"><use href="#i-volume"/></svg></button><input id="np-volume" type="range" min="0" max="100" value="65" aria-label="音量"><span class="vol-value" id="np-volume-value">65%</span></div>
+            <button type="button" class="queue-open np-queue-open" id="np-queue-open" aria-haspopup="true" aria-expanded="false"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>播放列表<span class="queue-badge" id="np-queue-badge">0</span></button>
           </div>
         </div>
       </div>
@@ -1493,6 +1501,15 @@ img,svg,video { max-width:100%; }
       setIcon($('mute'), value ? 'i-volume' : 'i-mute');
       $('mute').setAttribute('aria-pressed', String(value === 0));
       $('mute').title = value ? '静音' : '恢复音量';
+      $('np-volume').value = value;
+      $('np-volume-value').textContent = `${Math.round(value)}%`;
+      $('np-volume').setAttribute('aria-valuetext', `${value}%`);
+      $('np-volume').setAttribute('aria-label', speakerMode() ? '音箱音量' : '本机音量');
+      $('np-vol-label').textContent = speakerMode() ? '音箱音量' : '本机音量';
+      paintRange($('np-volume'));
+      setIcon($('np-mute'), value ? 'i-volume' : 'i-mute');
+      $('np-mute').setAttribute('aria-pressed', String(value === 0));
+      $('np-mute').title = value ? '静音' : '恢复音量';
     }
     function speakerVolume(value) {
       const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -1755,6 +1772,7 @@ img,svg,video { max-width:100%; }
       $('queue-pop-items').replaceChildren(...buildRows(true));
       $('queue-count').textContent = `${entries.length} 首`;
       $('queue-badge').textContent = entries.length;
+      $('np-queue-badge').textContent = entries.length;
       $('queue-pop-count').textContent = `${entries.length} 首`;
       $('queue-pop-empty').hidden = entries.length > 0;
       if (state.view === 'queue') renderList();
@@ -2170,7 +2188,7 @@ img,svg,video { max-width:100%; }
       if (name && name !== state.view) view(name);
     });
     document.addEventListener('keydown', (event) => {
-      if (state.view === 'now' && event.key === 'Escape') { event.preventDefault(); toggleNow(); }
+      if (state.view === 'now' && event.key === 'Escape') { event.preventDefault(); const pop = $('queue-pop'); if (!pop.hidden) { pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); $('np-queue-open').setAttribute('aria-expanded', 'false'); } else toggleNow(); }
     });
     $('play').addEventListener('click', () => {
       if (speakerMode()) {
@@ -2190,6 +2208,8 @@ img,svg,video { max-width:100%; }
     $('mode').addEventListener('click', cycleLoopMode);
     $('mode-bottom').addEventListener('click', cycleLoopMode);
     $('np-mode').addEventListener('click', cycleLoopMode);
+    $('np-mute').addEventListener('click', () => $('mute').click());
+    $('np-volume').addEventListener('input', (event) => { $('volume').value = event.target.value; $('volume').dispatchEvent(new Event('input')); });
     $('mute').addEventListener('click', () => {
       if (speakerMode()) {
         const current = state.speakerStatus?.volume ?? state.speakerVolume;
@@ -2519,16 +2539,19 @@ img,svg,video { max-width:100%; }
       addEventListener('orientationchange', () => setTimeout(onResize, 60));
       document.addEventListener('pointerdown', (event) => {
         if (!menu.hidden && !menu.contains(event.target) && !pet.contains(event.target)) closeMenu();
-        if (!pop.hidden && !pop.contains(event.target) && !$('queue-open').contains(event.target)) {
-          pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false');
+        if (!pop.hidden && !pop.contains(event.target) && !$('queue-open').contains(event.target) && !$('np-queue-open').contains(event.target)) {
+          pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); $('np-queue-open').setAttribute('aria-expanded', 'false');
         }
       });
-      $('queue-open').addEventListener('click', () => {
+      const toggleQueuePop = () => {
         pop.hidden = !pop.hidden;
         $('queue-open').setAttribute('aria-expanded', String(!pop.hidden));
+        $('np-queue-open').setAttribute('aria-expanded', String(!pop.hidden));
         if (!pop.hidden) renderQueue();
-      });
-      $('queue-pop-close').addEventListener('click', () => { pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); });
+      };
+      $('queue-open').addEventListener('click', toggleQueuePop);
+      $('np-queue-open').addEventListener('click', toggleQueuePop);
+      $('queue-pop-close').addEventListener('click', () => { pop.hidden = true; $('queue-open').setAttribute('aria-expanded', 'false'); $('np-queue-open').setAttribute('aria-expanded', 'false'); });
       $('queue-pop-mode').addEventListener('click', () => $('mode').click());
       $('queue-pop-clear').addEventListener('click', () => clearUnifiedQueue());
       $('mi-voice')?.addEventListener('change', (event) => { window.__voiceDesired = event.target.checked; if (!event.target.checked) window.__voiceRunning = false; paintOutput(); });
