@@ -510,3 +510,36 @@ body[data-view="charts"] .chart-pagination { padding:5px 0; }
   .lx-pagination, .chart-pagination { height:50px; min-height:50px; max-height:50px; padding:5px 0; gap:8px; }
   .lx-pagination .lx-act, .chart-pagination .lx-act { height:40px; min-height:40px; min-width:72px; padding:0 12px; }
 }
+
+/* Playlist browse fills the viewport: card grid scrolls internally,
+   pagination sits directly above the bottom dock, no blank gap. */
+body[data-view="playlists"] { overflow:hidden; }
+body[data-view="playlists"] main { height:calc(100dvh - var(--dock-height)); display:flex; flex-direction:column; padding-top:20px; padding-bottom:10px; box-sizing:border-box; }
+body[data-view="playlists"] .heading { flex:none; margin-bottom:12px; }
+body[data-view="playlists"] #playlists-panel { flex:1; min-height:0; display:flex; }
+body[data-view="playlists"] .pl-card { flex:1; min-height:0; width:100%; display:flex; flex-direction:column; padding-bottom:8px; box-sizing:border-box; }
+body[data-view="playlists"] .pl-top, body[data-view="playlists"] .pl-controls, body[data-view="playlists"] .pl-alert { flex:none; }
+body[data-view="playlists"] #pl-browse { flex:1; min-height:0; max-height:none; display:flex; flex-direction:column; }
+body[data-view="playlists"] #pl-browse[hidden], body[data-view="playlists"] #pl-detail[hidden] { display:none !important; }
+body[data-view="playlists"] #pl-browse .pl-hero, body[data-view="playlists"] #pl-browse .pl-empty, body[data-view="playlists"] #pl-browse .pl-pagination { flex:none; }
+body[data-view="playlists"] #pl-browse .pl-grid { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; align-content:start; padding-right:5px; padding-bottom:6px; }
+body[data-view="playlists"] #pl-detail { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+@media(max-width:680px) {
+  body[data-view="playlists"] main { height:calc(100dvh - var(--dock-height) - 67px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding:12px 12px 8px; }
+  body[data-view="playlists"] .heading { margin-bottom:8px; }
+  body[data-view="playlists"] .heading h1 { font-size:22px; }
+  body[data-view="playlists"] .pl-card { padding:12px 12px 6px; }
+  body[data-view="playlists"] .pl-hero-card { padding:12px; }
+  body[data-view="playlists"] .pl-hero-card .lx-cover { width:72px; height:72px; max-width:72px; max-height:72px; }
+}
+@media(max-width:680px) {
+  body[data-view="playlists"] .heading { display:none; }
+  body[data-view="playlists"] .pl-title { display:none; }
+  body[data-view="playlists"] .pl-hero-card .lx-cover { width:56px; height:56px; max-width:56px; max-height:56px; }
+  body[data-view="playlists"] .pl-hero-meta strong { font-size:16px; margin-top:2px; }
+  body[data-view="playlists"] .pl-hero-meta span { margin-top:3px; }
+  body[data-view="playlists"] .pl-hero-go { margin-top:6px; padding:6px 14px; }
+  body[data-view="playlists"] .pl-controls { margin-top:10px; }
+  body[data-view="playlists"] .pl-hero { margin-top:10px; }
+  body[data-view="playlists"] .pl-grid { margin-top:12px; }
+}
