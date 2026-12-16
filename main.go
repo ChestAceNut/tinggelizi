@@ -63,6 +63,9 @@ type browserSession struct {
 	playbackOKAt       time.Time
 	playbackEvidenceID string
 	lastRefreshAttempt time.Time
+	cloudFailures      int
+	cloudRetryAt       time.Time
+	lastCloudLog       time.Time
 	refreshDefinitive  bool // passToken definitively rejected; relogin only
 	state              accountState
 	qr                 *challenge
@@ -560,7 +563,7 @@ func (a *app) refreshAuthForce(ctx context.Context, s *browserSession, force boo
 		return false, true
 	}
 	if (!force && time.Since(s.lastRefreshAttempt) < time.Minute) ||
-		(force && !s.lastRefreshAttempt.IsZero() && time.Since(s.lastRefreshAttempt) < 10*time.Second) {
+		(force && !s.lastRefreshAttempt.IsZero() && time.Since(s.lastRefreshAttempt) < 60*time.Second) {
 		return true, false // avoid hammering passToken exchange on every failed read
 	}
 	s.lastRefreshAttempt = time.Now()
@@ -571,10 +574,12 @@ func (a *app) refreshAuthForce(ctx context.Context, s *browserSession, force boo
 			log.Printf("mihome passToken refresh rejected; login truly expired")
 			return false, true
 		}
-		log.Printf("mihome passToken refresh transient failure: %v", err)
+		s.cloudFailed()
+		s.logCloud("passToken refresh", err)
 		return true, false
 	}
 	s.refreshDefinitive = false
+	s.cloudOK()
 	s.auth.serviceToken, s.auth.userID, s.auth.expiresAt = fresh.serviceToken, fresh.userID, fresh.expiresAt
 	// restoreSession runs under a.mu and saves right after sync; don't
 	// deadlock re-acquiring it here.
@@ -583,6 +588,27 @@ func (a *app) refreshAuthForce(ctx context.Context, s *browserSession, force boo
 		a.mu.Unlock()
 	}
 	return true, false
+}
+
+// cloudBackoff: Xiaomi rate-limits/risk-controls hammered accounts and
+// then every read returns generic unavailable (xiaomusic polls sparingly
+// and cools down 30-60s after login). One shared breaker per session.
+func (s *browserSession) cloudBlocked() bool { return time.Now().Before(s.cloudRetryAt) }
+func (s *browserSession) cloudFailed() {
+	s.cloudFailures++
+	delay := time.Duration(1<<min(s.cloudFailures, 6)) * time.Second
+	if delay > 60*time.Second {
+		delay = 60 * time.Second
+	}
+	s.cloudRetryAt = time.Now().Add(delay)
+}
+func (s *browserSession) cloudOK() { s.cloudFailures = 0; s.cloudRetryAt = time.Time{} }
+func (s *browserSession) logCloud(kind string, err error) {
+	if time.Since(s.lastCloudLog) < time.Minute {
+		return
+	}
+	s.lastCloudLog = time.Now()
+	log.Printf("mihome %s failed: %v (backoff %s)", kind, err, time.Until(s.cloudRetryAt).Round(time.Second))
 }
 
 // expireSession handles an errExpired from upstream: refresh first, and
@@ -639,9 +665,9 @@ func (a *app) syncSpeakersAsync(s *browserSession) {
 				return
 			}
 			s.mu.Unlock()
-			delay := 800 * time.Millisecond << min(attempt, 4)
-			if delay > 12*time.Second {
-				delay = 12 * time.Second
+			delay := 2 * time.Second << min(attempt, 5)
+			if delay > 60*time.Second {
+				delay = 60 * time.Second
 			}
 			time.Sleep(delay)
 		}
@@ -699,7 +725,8 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 	if err != nil {
 		s.syncFailures++
 		s.syncFailedAt = time.Now()
-		log.Printf("mihome device_list failed: %v", err)
+		s.cloudFailed()
+		s.logCloud("device_list", err)
 		s.state.Message = "小米服务暂时不可用，正在自动重试。"
 		// Keep cached/bound speakers visible offline; presence expires
 		// instead of staying "online" forever.
@@ -720,6 +747,7 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 	s.state.Devices = devices
 	s.devicesSyncedAt = time.Now()
 	s.syncFailures = 0
+	s.cloudOK()
 	s.state.Message = ""
 	s.state.NetworkReauthRequired = s.auth != nil && s.auth.passToken == "" && missingSpeakerNetwork(devices)
 	if s.autoBindPending {
@@ -1110,6 +1138,10 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				rejected(w, http.StatusConflict, "请先选择音箱。")
 				return
 			}
+			if s.cloudBlocked() {
+				rejected(w, http.StatusBadGateway, "小米服务暂时不可用，正在自动重试。")
+				return
+			}
 			auth, selected := s.auth, s.state.Selected
 			s.mu.Unlock()
 			locked = false
@@ -1141,11 +1173,13 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				return
 			}
 			if err != nil {
-				log.Printf("mihome playback failed: %v", err)
+				s.cloudFailed()
+				s.logCloud("playback", err)
 				s.markPlaybackFailure(s.state.Selected, time.Now())
 				rejected(w, http.StatusBadGateway, "读取音箱状态失败。")
 				return
 			}
+			s.cloudOK()
 			s.markPlaybackOK(s.state.Selected, time.Now())
 			status.SelectedDevice = s.state.Selected
 			if err := titleErr; errors.Is(err, errExpired) {

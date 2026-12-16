@@ -307,10 +307,9 @@ func (x xiaomi) refresh(ctx context.Context, auth *authorization) (*authorizatio
 func (x xiaomi) exchangeSID(ctx context.Context, sid, device, user, cuser, grant string) (string, string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	cookies := []*http.Cookie{cookie("passToken", grant), cookie("userId", user), cookie("deviceId", device), cookie("sdkVersion", "3.8.6")}
-	if cuser != "" {
-		cookies = append(cookies, cookie("cUserId", cuser))
-	}
+	// miservice-fork (xiaomusic) sends exactly these; cUserId is a mijia-sid
+	// value and must not leak into the micoapi exchange.
+	cookies := []*http.Cookie{cookie("passToken", grant), cookie("userId", user), cookie("deviceId", device), cookie("sdkVersion", "3.9")}
 	res, body, err := x.get(ctx, serviceLogin(sid), device, nil, cookies...)
 	var ticket struct {
 		Code     json.RawMessage `json:"code"`
@@ -340,7 +339,7 @@ func (x xiaomi) exchangeSID(ctx context.Context, sid, device, user, cuser, grant
 	if next.RawQuery != "" {
 		next.RawQuery += "&"
 	}
-	next.RawQuery += url.Values{"_userIdNeedEncrypt": {"true"}, "clientSign": {base64.StdEncoding.EncodeToString(sum[:])}}.Encode()
+	next.RawQuery += url.Values{"clientSign": {base64.StdEncoding.EncodeToString(sum[:])}}.Encode()
 	for hop := 0; hop < 6; hop++ {
 		ret, _, err := x.get(ctx, next.String(), device, nil) // Never forward the account grant to the callback.
 		if err != nil || ret.StatusCode < 200 || ret.StatusCode >= 400 {
@@ -365,7 +364,7 @@ func (x xiaomi) exchangeSID(ctx context.Context, sid, device, user, cuser, grant
 func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	cookies := []*http.Cookie{cookie("userId", auth.userID), cookie("serviceToken", auth.serviceToken), cookie("channel", "MI_APP_STORE")}
+	cookies := []*http.Cookie{cookie("userId", auth.userID), cookie("serviceToken", auth.serviceToken)}
 	// fetch returns a short secret-free status (ok/httpNNN/codeNNN/badjson)
 	// so the diagnostic line can say why an extra source failed (the
 	// user's v3 device_list fails while v2 works; mijia 401 is expected
@@ -417,7 +416,10 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 		}
 		return result.Data, "ok", nil
 	}
-	rows, _, err := fetch("v2", true, true)
+	rows, _, err := fetch("v2", false)
+	if err == nil && len(rows) == 0 {
+		rows, _, err = fetch("v2", true)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -435,19 +437,7 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 		}
 		return len(rows) == 0
 	}
-	if extra, _, err := fetch("v3", true); err == nil {
-		merge(extra)
-	}
-	if missingNet() {
-		for _, version := range []string{"v3", "v2"} {
-			if extra, _, err := fetch(version, false); err == nil {
-				merge(extra)
-			}
-			if !missingNet() {
-				break
-			}
-		}
-	}
+	_ = missingNet
 	// MiIO/Mijia rows carry the real isOnline flag. Query them even when
 	// Mina already filled the network fields: Mina presence can stay
 	// "online" after the speaker drops off Wi-Fi, while isOnline flips.
@@ -459,13 +449,8 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 		}
 		return len(rows) > 0
 	}
-	if auth.passToken != "" {
-		if extra, _ := x.miioDevices(ctx, auth); len(extra) > 0 {
-			merge(extra)
-		}
-	}
 	if auth.passToken != "" && (missingNet() || !presenceKnown()) {
-		if extra, _ := x.mijiaDevices(ctx, auth); len(extra) > 0 {
+		if extra, _ := x.miioDevices(ctx, auth); len(extra) > 0 {
 			merge(extra)
 		}
 	}
@@ -704,7 +689,7 @@ func (x xiaomi) mijiaDevices(ctx context.Context, auth *authorization) ([]map[st
 	defer cancel()
 	form := url.Values{"data": {`{"getVirtualModel":true,"getHuamiDevices":1,"get_split_device":false,"support_smart_home":true}`}}
 	res, body, err := x.postForm(ctx, "https://api.mijia.tech/app/home/device_list", auth.deviceID, form,
-		cookie("userId", auth.userID), cookie("serviceToken", auth.serviceToken), cookie("channel", "MI_APP_STORE"))
+		cookie("userId", auth.userID), cookie("serviceToken", auth.serviceToken))
 	if err != nil {
 		return nil, "fail"
 	}
@@ -1045,7 +1030,7 @@ func (x xiaomi) ubus(ctx context.Context, auth *authorization, device, path, met
 	return x.ubusBases(ctx, auth, device, path, method, message, query, []string{minaURL})
 }
 func (x xiaomi) ubusRead(ctx context.Context, auth *authorization, device, path, method string, message any) (json.RawMessage, error) {
-	return x.ubusBases(ctx, auth, device, path, method, message, nil, minaReadBases)
+	return x.ubusBases(ctx, auth, device, path, method, message, nil, []string{minaURL})
 }
 func (x xiaomi) ubusBases(ctx context.Context, auth *authorization, device, path, method string, message any, query url.Values, bases []string) (json.RawMessage, error) {
 	encoded, err := json.Marshal(message)
@@ -1066,7 +1051,7 @@ func (x xiaomi) ubusBases(ctx context.Context, auth *authorization, device, path
 			address += "?" + query.Encode()
 		}
 		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
-		res, body, err = x.postForm(attempt, address, auth.deviceID, form, cookie("userId", auth.userID), cookie("serviceToken", auth.serviceToken), cookie("channel", "MI_APP_STORE"))
+		res, body, err = x.postForm(attempt, address, auth.deviceID, form, cookie("userId", auth.userID), cookie("serviceToken", auth.serviceToken))
 		cancel()
 		if err == nil && res.StatusCode == http.StatusOK {
 			break
