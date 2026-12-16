@@ -1026,11 +1026,15 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 		}
 		device := a.effectiveSelectedDevice(r.Context(), user)
 		s := a.targetSession(r.Context(), user, device)
-		if !s.mu.TryLock() {
-			rejected(w, http.StatusConflict, "正在处理，请稍后再试。")
-			return
-		}
-		defer s.mu.Unlock()
+		// Queue behind in-flight work instead of rejecting controls
+		// with 409: a status poll must not eat a pause/seek.
+		s.mu.Lock()
+		locked := true
+		defer func() {
+			if locked {
+				s.mu.Unlock()
+			}
+		}()
 		if a.media == nil {
 			rejected(w, http.StatusServiceUnavailable, "本地音乐目录未初始化。")
 			return
@@ -1066,7 +1070,20 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				rejected(w, http.StatusConflict, "请先选择音箱。")
 				return
 			}
-			status, err := a.xiaomi.playbackStatus(r.Context(), s.auth, s.state.Selected)
+			auth, selected := s.auth, s.state.Selected
+			s.mu.Unlock()
+			locked = false
+			status, err := a.xiaomi.playbackStatus(r.Context(), auth, selected)
+			var titleErr error
+			if err == nil {
+				titleErr = a.populatePlaybackTitle(r.Context(), status, auth, selected)
+			}
+			s.mu.Lock()
+			locked = true
+			if s.auth != auth || s.state.Selected != selected {
+				rejected(w, http.StatusConflict, "音箱选择已变化，请刷新后重试。")
+				return
+			}
 			if errors.Is(err, errExpired) {
 				if a.expireSession(r.Context(), s) {
 					rejected(w, http.StatusServiceUnavailable, retryAfterRefresh)
@@ -1083,7 +1100,7 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 			}
 			s.markPlaybackOK(s.state.Selected, time.Now())
 			status.SelectedDevice = s.state.Selected
-			if err := a.populatePlaybackTitle(r.Context(), status, s.auth, s.state.Selected); errors.Is(err, errExpired) {
+			if err := titleErr; errors.Is(err, errExpired) {
 				if a.expireSession(r.Context(), s) {
 					rejected(w, http.StatusServiceUnavailable, retryAfterRefresh)
 				} else {
@@ -1332,7 +1349,15 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 					a.rememberRemote(next.AudioID, next.Title)
 				}
 			} else {
-				err = a.xiaomi.control(r.Context(), s.auth, s.state.Selected, input.Action, input.Value)
+				// Play/pause/seek/volume are single ubus round trips;
+				// don't hold the session lock across the network so a
+				// status poll (or a second control) isn't stalled.
+				auth, selected := s.auth, s.state.Selected
+				s.mu.Unlock()
+				locked = false
+				err = a.xiaomi.control(r.Context(), auth, selected, input.Action, input.Value)
+				s.mu.Lock()
+				locked = true
 			}
 			if errors.Is(err, errExpired) {
 				if a.expireSession(r.Context(), s) {
