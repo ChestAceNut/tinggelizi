@@ -84,9 +84,9 @@ tbody tr:hover { background:#eeede6; }
 .number { color:var(--quiet); font-size:11px; font-variant-numeric:tabular-nums; }
 .track-button { display:flex; align-items:center; gap:12px; width:100%; padding:8px 0; text-align:left; }
 .track-text { display:block; min-width:0; }
-.track-text strong, .track-text span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.track-text strong { font-size:13px; font-weight:550; }
-.track-text span { margin-top:5px; color:var(--muted); font-size:11px; }
+.track-text > strong, .track-text > span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.track-text > strong { font-size:13px; font-weight:550; }
+.track-text > span { margin-top:5px; color:var(--muted); font-size:11px; }
 .album-cell { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted); font-size:12px; }
 .numeric { font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted); }
 .cover { position:relative; display:grid; place-items:center; overflow:hidden; flex:none; width:42px; height:42px; border-radius:4px; background:#e5e3d8; color:var(--olive); }
@@ -116,8 +116,8 @@ tbody tr:hover { background:#eeede6; }
 .np-info { margin-top:23px; }
 .np-title { margin:0; font-size:clamp(30px,2.6vw,42px); font-weight:650; letter-spacing:-.04em; line-height:1.35; }
 .song-marquee { overflow:hidden; white-space:nowrap; }
-.marquee-content { display:inline-flex; max-width:100%; vertical-align:top; will-change:transform; }
-.marquee-text { display:block; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.song-marquee > .marquee-content { display:inline-flex; flex-wrap:nowrap; max-width:100%; margin:0; vertical-align:top; will-change:transform; }
+.song-marquee > .marquee-content > .marquee-text { display:block; flex:none; min-width:0; max-width:100%; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .marquee-content.is-overflowing { max-width:none; animation:song-marquee var(--marquee-duration,12s) linear infinite; animation-delay:var(--marquee-delay,0s); }
 .marquee-content.is-overflowing .marquee-text { max-width:none; overflow:visible; text-overflow:clip; padding-right:var(--marquee-gap,64px); }
 @media(hover:hover) and (pointer:fine) { .song-marquee:hover .marquee-content.is-overflowing { animation-play-state:paused; } }
