@@ -158,6 +158,14 @@ func secureRequest(r *http.Request) bool {
 type speakerBinding struct {
 	Owner  string   `json:"owner"`
 	Shared []string `json:"shared,omitempty"`
+	// Last-known identity of the bound speaker. Bindings are the durable
+	// owner, so the device stays visible (offline) across restarts and
+	// Xiaomi outages instead of vanishing until device_list recovers.
+	// Live network fields are never persisted here.
+	Name     string `json:"name,omitempty"`
+	Hardware string `json:"hardware,omitempty"`
+	Model    string `json:"model,omitempty"`
+	MAC      string `json:"mac,omitempty"`
 }
 type bindingStore struct {
 	mu   sync.Mutex
@@ -210,6 +218,68 @@ func (b *bindingStore) get(id string) (speakerBinding, bool) {
 	v, ok := b.data[id]
 	v.Shared = append([]string(nil), v.Shared...)
 	return v, ok
+}
+
+func (b *bindingStore) all() map[string]speakerBinding {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make(map[string]speakerBinding, len(b.data))
+	for id, v := range b.data {
+		v.Shared = append([]string(nil), v.Shared...)
+		out[id] = v
+	}
+	return out
+}
+
+// remember refreshes last-known identity for already-bound speakers from
+// a successful device sync. Unbound devices are not persisted.
+func (b *bindingStore) remember(devices []speaker) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	changed := false
+	for _, d := range devices {
+		v, ok := b.data[d.ID]
+		if !ok {
+			continue
+		}
+		next := v
+		if d.Name != "" {
+			next.Name = d.Name
+		}
+		if d.Hardware != "" {
+			next.Hardware = d.Hardware
+		}
+		if d.Model != "" {
+			next.Model = d.Model
+		}
+		if d.MAC != "" {
+			next.MAC = d.MAC
+		}
+		if next.Name != v.Name || next.Hardware != v.Hardware || next.Model != v.Model || next.MAC != v.MAC {
+			b.data[d.ID] = next
+			changed = true
+		}
+	}
+	if changed {
+		if err := b.saveLocked(); err != nil {
+			log.Printf("mihome binding identity save failed: %v", err)
+		}
+	}
+}
+
+// placeholders returns bound speakers as offline identity-only entries.
+func (b *bindingStore) placeholders() []speaker {
+	all := b.all()
+	out := make([]speaker, 0, len(all))
+	for id, v := range all {
+		name := v.Name
+		if name == "" {
+			name = "小爱音箱"
+		}
+		out = append(out, speaker{ID: id, Name: name, Hardware: v.Hardware, Model: v.Model, MAC: v.MAC, Presence: "offline"})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 func (b *bindingStore) any() bool {
@@ -1017,6 +1087,15 @@ func (s *browserSession) snapshotFor(a *app, u userIdentity) accountState {
 			}
 		}
 	}
+	// Bound speakers remain visible offline even when no MiHome session
+	// currently has a device snapshot (restart, Xiaomi outage, expired
+	// login). Binding store owns identity; live state stays server sync.
+	for _, d := range a.bindings().placeholders() {
+		if !seen[d.ID] && a.canAccess(u, d.ID) {
+			merged = append(merged, d)
+			seen[d.ID] = true
+		}
+	}
 	ownIDs := map[string]bool{}
 	for _, d := range state.Devices {
 		ownIDs[d.ID] = true
@@ -1090,6 +1169,12 @@ func (a *app) knownDevices() []speaker {
 				seen[d.ID] = true
 				out = append(out, d)
 			}
+		}
+	}
+	for _, d := range a.bindings().placeholders() {
+		if !seen[d.ID] {
+			seen[d.ID] = true
+			out = append(out, d)
 		}
 	}
 	return out
@@ -1221,7 +1306,23 @@ func (a *app) bindingsEndpoint(w http.ResponseWriter, r *http.Request) {
 			rejected(w, 403, "只能绑定自己米家账号下的音箱。")
 			return
 		}
-		b = speakerBinding{Owner: owner}
+		b = speakerBinding{Owner: owner, Name: b.Name, Hardware: b.Hardware, Model: b.Model, MAC: b.MAC}
+		for _, d := range a.knownDevices() {
+			if d.ID == input.DeviceID {
+				if d.Name != "" {
+					b.Name = d.Name
+				}
+				if d.Hardware != "" {
+					b.Hardware = d.Hardware
+				}
+				if d.Model != "" {
+					b.Model = d.Model
+				}
+				if d.MAC != "" {
+					b.MAC = d.MAC
+				}
+			}
+		}
 	case "share": // replace shared list (empty = not shared, the default)
 		if !bound || !ownerOrAdmin {
 			rejected(w, 403, "只有绑定者或管理员可以共享。")

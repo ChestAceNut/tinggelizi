@@ -55,6 +55,7 @@ type browserSession struct {
 	devicesSyncedAt     time.Time // last successful device_list snapshot
 	syncFailures        int       // consecutive failed device syncs
 	syncFailedAt        time.Time
+	syncInFlight        bool
 	// Playback-status evidence for the selected speaker: a failed status
 	// poll must not leave a stale "online" on screen.
 	playbackFailures   int
@@ -62,6 +63,7 @@ type browserSession struct {
 	playbackOKAt       time.Time
 	playbackEvidenceID string
 	lastRefreshAttempt time.Time
+	refreshDefinitive  bool // passToken definitively rejected; relogin only
 	state              accountState
 	qr                 *challenge
 	auth               *authorization
@@ -147,7 +149,7 @@ func (s *browserSession) accountSnapshot() accountState {
 	state := s.state
 	state.Revision = nextResponseRevision()
 	state.Syncing = state.Stage == "connected" && !state.Reauthorizing &&
-		s.syncFailures < 3 && (s.devicesSyncedAt.IsZero() || s.syncFailures > 0)
+		(s.syncInFlight || (s.syncFailures < 3 && (s.devicesSyncedAt.IsZero() || s.syncFailures > 0)))
 	if state.Syncing && len(state.Devices) == 0 {
 		state.Message = ""
 	}
@@ -362,15 +364,29 @@ func (a *app) restoreAccount(ctx context.Context, owner string, credentials *per
 	if credentials.LoopType != nil && validLoopType(*credentials.LoopType) {
 		s.speakerLoopType, s.speakerLoopKnown = *credentials.LoopType, true
 	}
+	for _, d := range a.bindings().placeholders() {
+		if b, ok := a.bindings().get(d.ID); ok && b.Owner == owner {
+			s.state.Devices = append(s.state.Devices, d)
+		}
+	}
+	if credentials.PassToken == "" {
+		s.state.NetworkReauthRequired = true
+	}
 	a.sessions[owner] = s
 	s.autoBindPending = true
-	a.syncSpeakers(ctx, s)
-	if s.auth != nil {
-		a.maybeStartVoice(s)
-		a.saveCredentials(s)
-	} else {
-		a.clearCredentialsFor(s)
-	}
+	// Cached bound speakers are already seeded; sync in background so
+	// the device list appears immediately instead of waiting on Xiaomi.
+	s.syncInFlight = true
+	go func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a.syncSpeakers(context.Background(), s)
+		s.syncInFlight = false
+		if s.auth != nil {
+			a.maybeStartVoice(s)
+		}
+		a.finishSpeakerSync(s)
+	}()
 	return s
 }
 
@@ -511,7 +527,7 @@ func (s *browserSession) selectSpeaker(id string) {
 	s.state.Selected = id
 }
 
-const expiredMessage = "登录已失效。"
+const expiredMessage = "米家登录已失效，请重新扫码登录。"
 
 func (a *app) finishSpeakerSync(s *browserSession) {
 	a.mu.Lock()
@@ -536,6 +552,9 @@ func (a *app) refreshAuth(ctx context.Context, s *browserSession) (kept, definit
 	if s.auth == nil || s.auth.passToken == "" {
 		return false, true
 	}
+	if s.refreshDefinitive {
+		return false, true
+	}
 	if time.Since(s.lastRefreshAttempt) < time.Minute {
 		return true, false // plugin's 60s relogin guard; retry later
 	}
@@ -543,12 +562,14 @@ func (a *app) refreshAuth(ctx context.Context, s *browserSession) (kept, definit
 	fresh, err := a.xiaomi.refresh(ctx, s.auth)
 	if err != nil {
 		if errors.Is(err, errExpired) {
+			s.refreshDefinitive = true
 			log.Printf("mihome passToken refresh rejected; login truly expired")
 			return false, true
 		}
 		log.Printf("mihome passToken refresh transient failure: %v", err)
 		return true, false
 	}
+	s.refreshDefinitive = false
 	s.auth.serviceToken, s.auth.userID, s.auth.expiresAt = fresh.serviceToken, fresh.userID, fresh.expiresAt
 	// restoreSession runs under a.mu and saves right after sync; don't
 	// deadlock re-acquiring it here.
@@ -583,7 +604,27 @@ func (a *app) expireSession(ctx context.Context, s *browserSession) bool {
 
 const retryAfterRefresh = "登录已自动续期，请重试。"
 
+// syncSpeakersAsync refreshes in background; caller holds s.mu and the
+// snapshot returned to the page already carries cached bound speakers.
+func (a *app) syncSpeakersAsync(s *browserSession) {
+	if s.syncInFlight {
+		return
+	}
+	s.syncInFlight = true
+	go func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a.syncSpeakers(context.Background(), s)
+		s.syncInFlight = false
+		a.maybeStartVoice(s)
+		a.finishSpeakerSync(s)
+	}()
+}
+
 func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
+	if s.auth == nil {
+		return false
+	}
 	s.lastSync = time.Now()
 	// Proactive refresh before the ~12h serviceToken expiry (plugin
 	// refreshes on a 2h timer when near expiry).
@@ -623,13 +664,23 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 		s.syncFailures++
 		s.syncFailedAt = time.Now()
 		log.Printf("mihome device_list failed: %v", err)
-		s.state.Message = "设备读取失败。"
-		// Keep the cached list for binding/selection, but its presence
-		// expires instead of staying "online" forever.
+		s.state.Message = "小米服务暂时不可用，正在自动重试。"
+		// Keep cached/bound speakers visible offline; presence expires
+		// instead of staying "online" forever.
 		s.state.Devices = freshPresence(s.state.Devices, s.devicesSyncedAt, time.Now())
+		seen := map[string]bool{}
+		for _, d := range s.state.Devices {
+			seen[d.ID] = true
+		}
+		for _, d := range a.bindings().placeholders() {
+			if b, ok := a.bindings().get(d.ID); ok && b.Owner == s.owner && !seen[d.ID] {
+				s.state.Devices = append(s.state.Devices, d)
+			}
+		}
 		return false
 	}
 	s.applyPlaybackEvidence(devices, time.Now())
+	a.bindings().remember(devices)
 	s.state.Devices = devices
 	s.devicesSyncedAt = time.Now()
 	s.syncFailures = 0
@@ -869,9 +920,7 @@ func (a *app) endpoint(action string) http.HandlerFunc {
 			// Periodic device re-sync so online/offline tracks reality
 			// (speaker unplugged, Wi-Fi dropped) without manual refresh.
 			if s.deviceSyncStale(time.Now()) {
-				a.syncSpeakers(r.Context(), s)
-				a.maybeStartVoice(s)
-				a.finishSpeakerSync(s)
+				a.syncSpeakersAsync(s)
 			}
 		case "refresh":
 			if s.auth == nil {

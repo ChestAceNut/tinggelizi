@@ -319,11 +319,11 @@
       model.textContent = [device.hardware, device.model, device.presence === 'online' ? '在线' : device.presence === 'offline' ? '离线' : '状态未知'].filter(Boolean).join(' · ') || '型号未上报';
       const net = document.createElement('div');
       net.className = 'mi-device-net';
-      // Server snapshot is the single source for ip/mac/ssid/signal and
-      // already clears live network fields when not online; gate again
-      // here so a stale payload can never show last-known values as live.
+      // Offline/unknown: hide the whole network row (IP/MAC/WiFi/signal),
+      // never show cached values or 未获取 placeholders.
       const live = device.presence === 'online';
-      for (const [label, value] of [['IP', live ? device.ip : ''], ['MAC', device.mac], ['WiFi', live ? device.ssid : ''], ['信号', live && device.signal ? device.signal + ' dBm' : '']]) {
+      net.hidden = !live;
+      for (const [label, value] of live ? [['IP', device.ip], ['MAC', device.mac], ['WiFi', device.ssid], ['信号', device.signal ? device.signal + ' dBm' : '']] : []) {
         const cell = document.createElement('span');
         const key = document.createElement('b'); key.textContent = label;
         cell.append(key, document.createTextNode(value || '未获取'));
