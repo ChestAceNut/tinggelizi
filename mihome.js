@@ -493,8 +493,10 @@
       window.dispatchEvent(new CustomEvent('speaker-volume', { detail: { value: volumeLevel, origin: 'status' } }));
     }
     if (playback?.title) lastTitle = playback.title;
-    paintControl();
+    // Dispatch first: the player clock reconciles positionMs in place,
+    // so the device page paints the same monotonic position.
     window.dispatchEvent(new CustomEvent('mihome-playback', { detail: playback }));
+    paintControl();
   }
 
   async function pollPlayback() {

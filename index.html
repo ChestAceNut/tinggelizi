@@ -1224,12 +1224,23 @@ img,svg,video { max-width:100%; }
     // Single playback clock: local = media.currentTime (authoritative),
     // speaker = last polled position extrapolated, with drift correction
     // learned from each poll so request latency does not push lyrics ahead.
-    const speakerClock = { key: '', offset: 0 };
+    // Monotonic speaker anchor: polls are evidence reconciled into this
+    // one clock, never a position that can yank the bar backwards.
+    const speakerClock = { key: '', position: 0, at: null, playing: false, rate: 1, correction: null };
     // One clock owner for track changes, drag preview and seek
     // confirmation. Polls/media events are evidence, never a second
     // position that can overwrite an optimistic seek or a new track.
-    const playbackClock = { speakerKey: '', queueKey: '', trackChangedAt: 0, dragging: false, preview: null, pendingSpeakerSeek: null, pendingLocalSeek: null, speakerSeekTimer: 0, localSeekTimer: 0 };
-    function resetSpeakerClock() { speakerClock.key = ''; speakerClock.offset = 0; }
+    const playbackClock = { speakerKey: '', queueKey: '', trackChangedAt: 0, dragging: false, preview: null, pendingSpeakerSeek: null, pendingLocalSeek: null, speakerSeekTimer: 0, localSeekTimer: 0, localFloor: { id: '', pos: 0 } };
+    function resetSpeakerClock() { speakerClock.key = ''; speakerClock.position = 0; speakerClock.at = null; speakerClock.playing = false; speakerClock.rate = 1; speakerClock.correction = null; }
+    function setSpeakerAnchor(key, position, playing) {
+      speakerClock.key = key; speakerClock.position = Math.max(0, position || 0);
+      speakerClock.at = performance.now(); speakerClock.playing = Boolean(playing); speakerClock.rate = 1;
+    }
+    function anchorPosition() {
+      if (speakerClock.at === null) return null;
+      const elapsed = speakerClock.playing ? (performance.now() - speakerClock.at) / 1000 * speakerClock.rate : 0;
+      return Math.max(0, speakerClock.position + elapsed);
+    }
     function resetLyricClock() {
       const prev = lyricScroll.children[lyricState.active];
       if (prev) { prev.classList.remove('active'); prev.removeAttribute('aria-current'); prev.style.removeProperty('--wp'); }
@@ -1241,6 +1252,7 @@ img,svg,video { max-width:100%; }
     function resetPlaybackClockForTrack() {
       resetSpeakerClock(); resetLyricClock(); clearPendingSpeakerSeek(); clearPendingLocalSeek();
       playbackClock.dragging = false; playbackClock.preview = null; playbackClock.trackChangedAt = performance.now();
+      playbackClock.localFloor = { id: '', pos: 0 };
     }
     function queuedSpeakerCurrent() {
       return state.queueFinished || state.queueStopped ? null :
@@ -1277,29 +1289,80 @@ img,svg,video { max-width:100%; }
         }
         const status = state.speakerStatus;
         if (!status) return 0;
-        let position = (status.positionMs || 0) / 1000 + speakerClock.offset;
-        if (status.status === 1 && status._receivedAt) position += (performance.now() - status._receivedAt) / 1000;
+        let position = anchorPosition();
+        if (position === null || speakerClock.key !== speakerTrackKey(status)) {
+          position = (status.positionMs || 0) / 1000;
+          if (status.status === 1 && status._receivedAt) position += (performance.now() - status._receivedAt) / 1000;
+          setSpeakerAnchor(speakerTrackKey(status), position, status.status === 1);
+        }
         return Math.max(0, duration > 0 ? Math.min(position, duration) : position);
       }
       const pending = playbackClock.pendingLocalSeek;
       if (pending?.id === state.current) {
         if (activeMedia === state.current && media.readyState >= 1 && Number.isFinite(media.currentTime) &&
             Math.abs(media.currentTime - expectedLocalSeek(pending)) <= 2) return media.currentTime;
-        return pending.target; // freeze at the optimistic target, never stale media time
+        return expectedLocalSeek(pending); // advance from target, never stale media time
       }
-      if (activeMedia === state.current && media.readyState >= 1 && Number.isFinite(media.currentTime)) return media.currentTime;
+      if (activeMedia === state.current && media.readyState >= 1 && Number.isFinite(media.currentTime)) {
+        // Media time is authoritative but must not jitter backwards
+        // within a track; seek/track-change resets the floor.
+        if (playbackClock.localFloor.id !== state.current) playbackClock.localFloor = { id: state.current, pos: media.currentTime };
+        else if (!media.paused && media.currentTime < playbackClock.localFloor.pos - 0.25 && media.currentTime > 0.25) return playbackClock.localFloor.pos;
+        else playbackClock.localFloor.pos = Math.max(playbackClock.localFloor.pos, media.currentTime);
+        return media.currentTime;
+      }
       return state.position;
     }
     function learnSpeakerClock(detail) {
-      if (!detail || detail.status !== 1 || !Number.isFinite(detail.positionMs)) return;
+      if (!detail || !Number.isFinite(detail.positionMs)) return detail;
       const key = speakerTrackKey(detail);
       const rttSec = Math.min(2000, Math.max(0, detail._rttMs || 0)) / 2000;
-      if (speakerClock.key !== key || !state.speakerStatus?._receivedAt) { speakerClock.key = key; speakerClock.offset = rttSec; return; }
-      const predicted = currentPosition();
-      const actual = detail.positionMs / 1000 + rttSec;
-      const error = actual - predicted;
-      if (Math.abs(error) > 2) { speakerClock.offset = 0; return; } // seek / track change
-      speakerClock.offset = Math.max(-1, Math.min(1, speakerClock.offset + error * 0.6));
+      const sample = detail.positionMs / 1000 + (detail.status === 1 ? rttSec : 0);
+      const predicted = anchorPosition();
+      if (predicted === null || speakerClock.key !== key) {
+        setSpeakerAnchor(key, sample, detail.status === 1);
+        detail.positionMs = Math.round(sample * 1000);
+        return detail;
+      }
+      if (detail.status !== 1) {
+        // Paused/stopped: freeze. Accept a clearly different sample as
+        // an external seek while paused; ignore small stale wobble.
+        if (Math.abs(sample - predicted) > 1.5) setSpeakerAnchor(key, sample, false);
+        else setSpeakerAnchor(key, predicted, false);
+        speakerClock.correction = null;
+        detail.positionMs = Math.round(anchorPosition() * 1000);
+        return detail;
+      }
+      if (!speakerClock.playing) { // resume
+        setSpeakerAnchor(key, Math.max(sample, predicted - 1.5), true);
+        detail.positionMs = Math.round(anchorPosition() * 1000);
+        return detail;
+      }
+      const error = sample - predicted;
+      if (Math.abs(error) <= 2.5) {
+        // Normal jitter/latency: keep position continuous (never jump
+        // back), converge by nudging playback rate 0.9..1.1.
+        speakerClock.position = predicted; speakerClock.at = performance.now();
+        speakerClock.rate = Math.max(0.9, Math.min(1.1, 1 + error * 0.08));
+        speakerClock.correction = null;
+      } else {
+        // Large jump: stale poll or external seek. Require a second
+        // consistent sample before accepting, so one stale reply
+        // cannot drag the bar (and lyrics) backwards/forwards.
+        const pending = speakerClock.correction;
+        const consistent = pending && pending.key === key &&
+          Math.abs((sample - pending.sample) - (performance.now() - pending.at) / 1000) <= 1.5;
+        if (consistent) {
+          setSpeakerAnchor(key, sample, true);
+          speakerClock.correction = null;
+          resetLyricClock();
+        } else {
+          speakerClock.correction = { key, sample, at: performance.now() };
+          speakerClock.position = predicted; speakerClock.at = performance.now(); speakerClock.rate = 1;
+        }
+      }
+      detail.positionMs = Math.round(anchorPosition() * 1000);
+      return detail;
     }
     function normalizeSpeakerTrackChange(detail) {
       if (!detail) return detail;
@@ -1311,7 +1374,7 @@ img,svg,video { max-width:100%; }
         (detail.title || detail.name || '') === (queued.title || queued.name || ''));
       const ageSec = playbackClock.trackChangedAt ? (performance.now() - playbackClock.trackChangedAt) / 1000 : Infinity;
       const seekPending = playbackClock.pendingSpeakerSeek;
-      if (seekPending && Math.abs(detail.positionMs / 1000 - expectedSpeakerSeek(seekPending)) <= 3.5) {
+      if (seekPending && Math.abs(detail.positionMs / 1000 - expectedSpeakerSeek(seekPending)) <= 1.75) {
         playbackClock.trackChangedAt = 0;
         return detail;
       }
@@ -1327,7 +1390,7 @@ img,svg,video { max-width:100%; }
       if (!pending || !detail) return detail;
       if (pending.key && speakerTrackKey(detail) !== pending.key) { clearPendingSpeakerSeek(); return detail; }
       const expected = expectedSpeakerSeek(pending);
-      if (Math.abs((detail.positionMs || 0) / 1000 - expected) <= 3.5) { clearPendingSpeakerSeek(); return detail; }
+      if (Math.abs((detail.positionMs || 0) / 1000 - expected) <= 1.75) { clearPendingSpeakerSeek(); return detail; }
       return { ...detail, positionMs: Math.round(expected * 1000), durationMs: detail.durationMs || pending.durationMs || 0 };
     }
     function scheduleSpeakerSeekCheck() {
@@ -1352,7 +1415,9 @@ img,svg,video { max-width:100%; }
       playbackClock.pendingSpeakerSeek = { target, at: performance.now(), lastAttempt: performance.now(), attempts: 1,
         playing: state.speakerStatus?.status === 1, key: speakerTrackKey(), durationMs: Math.round(duration * 1000) };
       if (state.speakerStatus) { state.speakerStatus.positionMs = Math.round(target * 1000); state.speakerStatus._receivedAt = performance.now(); }
-      resetSpeakerClock(); paintTime();
+      resetSpeakerClock();
+      setSpeakerAnchor(speakerTrackKey(), target, playbackClock.pendingSpeakerSeek.playing);
+      paintTime();
       const pending = playbackClock.pendingSpeakerSeek;
       speakerControl('seek', Math.round(target * 1000))?.then((data) => { if (pending && data) pending.commandOk = true; });
       scheduleSpeakerSeekCheck();
@@ -1389,6 +1454,7 @@ img,svg,video { max-width:100%; }
       const duration = track.seconds || (activeMedia === state.current && Number.isFinite(media.duration) ? media.duration : 0);
       const target = Math.max(0, duration > 0 ? Math.min(Number(targetSec) || 0, duration) : Number(targetSec) || 0);
       state.position = target;
+      playbackClock.localFloor = { id: state.current, pos: target };
       playbackClock.pendingLocalSeek = { id: state.current, target, at: performance.now(), lastAttempt: performance.now(), attempts: 1,
         playing: state.playing || state.pending };
       applyLocalSeek();
@@ -1697,11 +1763,13 @@ img,svg,video { max-width:100%; }
       if ((action === 'play' || action === 'pause') && state.speakerStatus) {
         const prev = state.speakerStatus.status;
         const prevPos = state.speakerStatus.positionMs;
+        const frozenPos = currentPosition();
         state.speakerStatus.status = action === 'play' ? 1 : 2;
-        state.speakerStatus.positionMs = Math.round(currentPosition() * 1000);
+        state.speakerStatus.positionMs = Math.round(frozenPos * 1000);
         state.speakerStatus._receivedAt = performance.now();
+        setSpeakerAnchor(speakerTrackKey(), frozenPos, action === 'play');
         paintPlayer(); paintTime();
-        rollback = () => { if (state.speakerStatus) { state.speakerStatus.status = prev; state.speakerStatus.positionMs = prevPos; state.speakerStatus._receivedAt = performance.now(); paintPlayer(); paintTime(); } };
+        rollback = () => { if (state.speakerStatus) { state.speakerStatus.status = prev; state.speakerStatus.positionMs = prevPos; state.speakerStatus._receivedAt = performance.now(); setSpeakerAnchor(speakerTrackKey(), (prevPos || 0) / 1000, prev === 1); paintPlayer(); paintTime(); } };
       }
       return api.control(action, value, seed, deviceId).then((data) => {
         applySpeakerQueue(data);
@@ -2314,7 +2382,8 @@ img,svg,video { max-width:100%; }
       // state, not the idle local player (device page showed the song
       // while the bottom bar stayed 暂无播放).
       adoptActiveSpeaker(detail);
-      learnSpeakerClock(detail);
+      detail = learnSpeakerClock(detail) || detail;
+      if (event.detail && detail && event.detail !== detail) event.detail.positionMs = detail.positionMs;
       state.speakerStatus = detail;
       if (state.speakerStatus) {
         state.speakerStatus._receivedAt = performance.now();
