@@ -1029,7 +1029,11 @@ func (a *app) voiceLoop(ctx context.Context, s *browserSession, auth *authorizat
 			s.mu.Lock()
 			if ctx.Err() == nil && s.auth == auth && s.state.Selected == device && !strings.HasPrefix(s.state.VoiceMessage, "已接管") {
 				if failures >= 3 {
-					s.state.VoiceMessage = "读取语音记录失败：" + err.Error()
+					if errors.Is(err, errProvider) {
+						s.state.VoiceMessage = "小米服务暂时不可用，语音接管自动重试中"
+					} else {
+						s.state.VoiceMessage = "读取语音记录失败：" + err.Error()
+					}
 				} else if !initialized {
 					s.state.VoiceMessage = "运行中"
 				}
