@@ -163,14 +163,40 @@ const (
 	presenceTTL        = 90 * time.Second
 )
 
+// freshPresence is the single snapshot gate for presence + network
+// details: IP/SSID/signal are only live while the speaker is online.
+// Xiaomi's device list keeps serving the last-known values after a
+// speaker drops off, so anything not online (offline, unknown, or an
+// online snapshot past its TTL) has them cleared here instead of
+// being shown as current. MAC is identity, not live state, and stays.
+// The cached slice is never mutated; internal sync logic still sees
+// the raw fields.
 func freshPresence(devices []speaker, syncedAt, now time.Time) []speaker {
-	if len(devices) == 0 || (!syncedAt.IsZero() && now.Sub(syncedAt) <= presenceTTL) {
+	if len(devices) == 0 {
+		return devices
+	}
+	stale := syncedAt.IsZero() || now.Sub(syncedAt) > presenceTTL
+	needsCopy := false
+	for _, d := range devices {
+		presence := d.Presence
+		if stale && presence == "online" {
+			presence = ""
+		}
+		if presence != d.Presence || (presence != "online" && (d.IP != "" || d.SSID != "" || d.Signal != "")) {
+			needsCopy = true
+			break
+		}
+	}
+	if !needsCopy {
 		return devices
 	}
 	out := append([]speaker(nil), devices...)
 	for i := range out {
-		if out[i].Presence == "online" {
+		if stale && out[i].Presence == "online" {
 			out[i].Presence = ""
+		}
+		if out[i].Presence != "online" {
+			out[i].IP, out[i].SSID, out[i].Signal = "", "", ""
 		}
 	}
 	return out
