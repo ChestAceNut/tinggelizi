@@ -234,7 +234,26 @@ func (s *browserSession) attachSpeakerQueue(status *playback) bool {
 	}
 	// When stopped/finished, the device may still report the last song
 	// (paused at the end, or briefly repeating it under a stale list-loop
-	// mode). Do not resurrect it as the current song.
+	// mode). Do not resurrect it as the current song. But a different
+	// song actively playing is voice/external playback: clear the ended
+	// flags so every surface shows it as current instead of blank.
+	if status.Status == 1 && !stale && (s.speakerQueueStopped || s.speakerQueueFinished) {
+		inQueue := false
+		for _, item := range s.speakerQueue {
+			if status.AudioID != "" && item.AudioID == status.AudioID {
+				inQueue = true
+				break
+			}
+			if status.AudioID == "" && status.Title != "" && item.Title == status.Title {
+				inQueue = true
+				break
+			}
+		}
+		if !inQueue {
+			s.speakerQueueStopped = false
+			s.speakerQueueFinished = false
+		}
+	}
 	status.Queue = s.speakerQueueSnapshot()
 	status.QueueIndex = s.speakerIndex
 	status.QueueMessage = s.queueMessage

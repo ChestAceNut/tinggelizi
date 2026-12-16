@@ -540,6 +540,9 @@
 
   async function control(action, value = 0, seed = false, deviceId = account.selected || '') {
     try {
+      if (action === 'play' || action === 'prev' || action === 'next') {
+        window.dispatchEvent(new CustomEvent('mihome-speaker-intent'));
+      }
       const result = await request('control', { body: { action, value, seed, deviceId } });
       if (acceptSnapshot(result)) window.dispatchEvent(new CustomEvent('speaker-queue', { detail: result }));
       setTimeout(pollPlayback, 60);
@@ -681,15 +684,14 @@
   });
   window.addEventListener('mihome-open', () => { readState(); pollPlayback(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') readState();
+    if (document.visibilityState === 'visible') { readState(); pollPlayback(); }
   });
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
     readState().finally(() => {
-      if (!account.selected) return;
-      const panel = !$('mihome-panel')?.hidden;
-      const speakerOut = $('player')?.dataset.output === 'speaker';
-      if (panel || speakerOut) pollPlayback();
+      // Always poll the selected speaker: voice/external playback must
+      // reach the bottom bar even from other pages in local output.
+      if (account.selected) pollPlayback();
     });
   }, 2500);
 

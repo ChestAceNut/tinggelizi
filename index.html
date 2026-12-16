@@ -1475,6 +1475,10 @@ img,svg,video { max-width:100%; }
     function ensureLyricClock() { if (!lyricClockRaf) lyricClockRaf = requestAnimationFrame(lyricClockTick); }
     let restoreSpeaker = false;
     let pendingPushSpeaker = false;
+    // Explicit local intent suppresses re-adopting the same active speaker
+    // track from a stale poll; a different track is a new voice/external
+    // request and adopts again. Output itself stays owned by state.output.
+    let suppressedSpeakerAdopt = null;
     try {
       const savedOutput = sessionStorage.getItem('tinggelizi.output') ?? localStorage.getItem('tinggelizi.output');
       restoreSpeaker = savedOutput === 'speaker';
@@ -2095,6 +2099,38 @@ img,svg,video { max-width:100%; }
       media.pause();
       state.playing = state.pending = false;
     }
+    function speakerAdoptKey(detail = state.speakerStatus) {
+      return speakerTrackKey(detail) || (state.speaker ? `unknown\u0000${state.speaker.id}` : '');
+    }
+    function suppressSpeakerAdopt() {
+      if (state.speakerStatus?.status === 1) {
+        suppressedSpeakerAdopt = { key: speakerAdoptKey(), at: Date.now() };
+      }
+    }
+    function adoptActiveSpeaker(detail) {
+      if (!state.speaker || state.output === 'speaker' || detail?.status !== 1) return false;
+      const key = speakerAdoptKey(detail);
+      if (suppressedSpeakerAdopt) {
+        if (key === suppressedSpeakerAdopt.key) return false;
+        if (suppressedSpeakerAdopt.key.startsWith('unknown\u0000') && Date.now() - suppressedSpeakerAdopt.at < 15000) {
+          suppressedSpeakerAdopt = { key, at: suppressedSpeakerAdopt.at };
+          return false;
+        }
+        suppressedSpeakerAdopt = null; // new track: new voice/external intent
+      }
+      // Speaker is the actually-playing output: bottom/now-playing/lyrics/
+      // controls follow it. halt() only pauses local media and saves its
+      // position; local current/queue are preserved untouched.
+      halt();
+      resetLyricClock();
+      state.output = 'speaker';
+      restoreSpeaker = false;
+      try { sessionStorage.setItem('tinggelizi.output', 'speaker'); } catch { /* storage may be unavailable */ }
+      paintOutput();
+      paintVolume();
+      toast('小爱播放中，已同步到底栏');
+      return true;
+    }
     function start() {
       const track = positionOf();
       if (!track.id && !speakerMode()) { toast('请先选择歌曲'); return; }
@@ -2116,6 +2152,10 @@ img,svg,video { max-width:100%; }
       if (speakerMode()) {
         speakerControl('play');
         return;
+      }
+      if (state.speakerStatus?.status === 1) {
+        suppressSpeakerAdopt();
+        window.MiHome?.control('pause').catch(() => {});
       }
       const token = ++attempt;
       state.pending = true;
@@ -2147,6 +2187,7 @@ img,svg,video { max-width:100%; }
     }
     function select(id, autoplay = true) {
       if (speakerMode()) {
+        suppressSpeakerAdopt();
         state.output = 'local';
         restoreSpeaker = false;
         try { sessionStorage.setItem('tinggelizi.output', 'local'); } catch { /* storage may be unavailable */ }
@@ -2154,6 +2195,11 @@ img,svg,video { max-width:100%; }
         state.speakerStatus = null;
         paintOutput();
         toast('在线试听已切回本机播放');
+      } else if (autoplay && state.speakerStatus?.status === 1) {
+        // Local preview/play while voice/external speaker is active:
+        // one audible output only, and stale polls must not re-adopt it.
+        suppressSpeakerAdopt();
+        window.MiHome?.control('pause').catch(() => {});
       }
       halt(false);
       resetPlaybackClockForTrack();
@@ -2185,12 +2231,14 @@ img,svg,video { max-width:100%; }
       if (output === 'speaker' && state.output !== 'speaker' && state.speaker?.presence === 'offline') { toast('小爱音箱离线'); return; }
       if (state.output === output) {
         if (output === 'local') {
+          suppressSpeakerAdopt();
           restoreSpeaker = false;
           try { sessionStorage.setItem('tinggelizi.output', 'local'); } catch { /* storage may be unavailable */ }
         }
         return;
       }
       const fromSpeaker = state.output === 'speaker';
+      if (output === 'local') suppressSpeakerAdopt();
       const resume = state.playing || state.pending;
       halt();
       resetPlaybackClockForTrack();
@@ -2202,6 +2250,7 @@ img,svg,video { max-width:100%; }
       restoreSpeaker = false;
       try { sessionStorage.setItem('tinggelizi.output', output); } catch { /* storage may be unavailable */ }
       if (output === 'speaker') {
+        suppressedSpeakerAdopt = null;
         state.speakerStatus = null;
         window.MiHome?.refreshPlayback();
         toast(`已切到 ${state.speaker.name}`);
@@ -2224,6 +2273,7 @@ img,svg,video { max-width:100%; }
         state.speakerQueue = []; state.speakerQueueIndex = -1;
         state.optimisticQueue = [];
         state.queueFinished = false; state.queueStopped = false;
+        suppressedSpeakerAdopt = null;
         lastQueueMessage = ''; loopSeedAttempted = false;
       }
       if (!state.speaker && state.output === 'speaker') {
@@ -2252,13 +2302,20 @@ img,svg,video { max-width:100%; }
       if (state.speakerStatus) state.speakerStatus.volume = value;
       if (speakerMode()) paintVolume();
     });
+    window.addEventListener('mihome-speaker-intent', () => { suppressedSpeakerAdopt = null; });
     window.addEventListener('mihome-playback', (event) => {
       if (event.detail && event.detail.selectedDevice !== state.speaker?.id) return;
       if (event.detail && !applySpeakerQueue(event.detail)) return;
       let detail = normalizeSpeakerTrackChange(event.detail);
       detail = confirmSpeakerSeek(detail);
+      detail = cacheSpeakerStatus(detail);
+      if (detail && detail.status !== 1) suppressedSpeakerAdopt = null;
+      // Adopt first so clock learning/lyrics/controls all read speaker
+      // state, not the idle local player (device page showed the song
+      // while the bottom bar stayed 暂无播放).
+      adoptActiveSpeaker(detail);
       learnSpeakerClock(detail);
-      state.speakerStatus = cacheSpeakerStatus(detail);
+      state.speakerStatus = detail;
       if (state.speakerStatus) {
         state.speakerStatus._receivedAt = performance.now();
         playbackClock.speakerKey = speakerTrackKey(state.speakerStatus);
