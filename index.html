@@ -1885,7 +1885,15 @@ img,svg,video { max-width:100%; }
       return data;
     }
     function playUnifiedEntry(entry) {
-      if (entry.kind === 'local') { select(entry.id); return; }
+      if (entry.kind === 'local') {
+        if (speakerMode()) {
+          const track = library.get(entry.id);
+          if (track?.searchId) window.dispatchEvent(new CustomEvent('online-push', { detail: { searchId: track.searchId, name: track.name } }));
+          else toast('该歌曲无法推送到小爱');
+          return;
+        }
+        select(entry.id); return;
+      }
       if (entry.current || entry.index < 0) return;
       if (entry.status === 'failed') {
         speakerQueueAction('retry', entry.index, entry.queueId).then(() => toast(`重新解析：${entry.name}`)).catch((error) => toast(error.message));
@@ -2313,6 +2321,11 @@ img,svg,video { max-width:100%; }
     window.addEventListener('mihome-notice', (event) => toast(event.detail));
     window.addEventListener('online-queue', (event) => {
       const detail = event.detail || {};
+      if (speakerMode()) { // defense: generic queue must not switch to local
+        const items = Array.isArray(detail.tracks) ? detail.tracks : [];
+        if (items.length) window.dispatchEvent(new CustomEvent('online-push-all', { detail: { ids: items.map((i) => i.searchId).filter(Boolean) } }));
+        return;
+      }
       const items = Array.isArray(detail.tracks) ? detail.tracks : [];
       const ids = items.map(item => {
         const id = `online-${++onlineId}`;

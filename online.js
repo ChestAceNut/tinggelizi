@@ -358,6 +358,13 @@ async function queueNextOnSpeaker(song, button) {
   });
 
   function queueSongs(list, button, next = false) {
+    // Generic play-all/next follows current output SSOT; never switches
+    // output. Explicit 试听/小爱 buttons keep their own targets.
+    if (document.body.dataset.output === 'speaker') {
+      if (next) { if (list[0]) queueNextOnSpeaker(list[0], button); }
+      else pushAllSpeaker(list, button);
+      return;
+    }
     const tracks = list.filter(song => song.id).map(song => ({
       name: song.name, singer: song.singer, album: song.album || '', searchId: song.id, cover: song.cover || ''
     }));
@@ -1348,6 +1355,10 @@ async function queueNextOnSpeaker(song, button) {
     pushSong({ id: detail.searchId, name: detail.name || '' }, element('button', '', '小爱'));
   });
 
+  window.addEventListener('online-push-all', (event) => {
+    const ids = event.detail?.ids || [];
+    if (ids.length) pushAllSpeaker(ids.map((id) => ({ id })), element('button', '', '播放全部'));
+  });
   window.addEventListener('online-favorite-resolve', (event) => {
     resolveQueuedTrack(event.detail?.queueId, event.detail?.searchId);
   });
