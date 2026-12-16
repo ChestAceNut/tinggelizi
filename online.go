@@ -426,6 +426,8 @@ func (a *app) playSpeakerAll(w http.ResponseWriter, r *http.Request, user userId
 		items[i] = queueItemForEntry(entry, quality)
 	}
 	s.speakerQueue = items
+	s.queueDeviceID = s.state.Selected
+	s.queueRestored = false
 	s.speakerIndex = 0
 	s.speakerAudioID = ""
 	s.speakerDispatchAt = time.Time{}
@@ -469,6 +471,7 @@ func (a *app) playSpeakerAll(w http.ResponseWriter, r *http.Request, user userId
 			a.startQueueWatcherLocked(s)
 			a.rememberRemote(item.AudioID, item.Title)
 			a.rememberRemoteSong(item.AudioID, item.SongID)
+			a.persistQueueIfChanged(s)
 			payload := s.speakerQueuePayload()
 			s.mu.Unlock()
 			payload["ok"] = true
@@ -507,6 +510,7 @@ func (a *app) playSpeakerAll(w http.ResponseWriter, r *http.Request, user userId
 		s.speakerQueueStopped = true
 		s.queueMessage = "已加入 " + strconv.Itoa(len(items)) + " 首，前面的歌曲解析/推送失败，可在播放列表点重试"
 	}
+	a.persistQueueIfChanged(s)
 	payload := s.speakerQueuePayload()
 	s.mu.Unlock()
 	payload["ok"] = false
@@ -638,6 +642,7 @@ func (a *app) playSong(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.startQueueWatcherLocked(s)
+		a.persistQueueIfChanged(s)
 		payload := s.speakerQueuePayload()
 		s.mu.Unlock()
 		a.resolveQueueItemBackground(s, item)
@@ -682,6 +687,8 @@ func (a *app) playSong(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.speakerQueue = []queueItem{item}
+	s.queueDeviceID = s.state.Selected
+	s.queueRestored = false
 	s.speakerIndex = 0
 	s.speakerAudioID = audioID
 	s.speakerDispatchAt = time.Now()
@@ -689,6 +696,7 @@ func (a *app) playSong(w http.ResponseWriter, r *http.Request) {
 	a.startQueueWatcherLocked(s)
 	a.rememberRemote(audioID, title)
 	a.rememberRemoteSong(audioID, entry.song.ID)
+	a.persistQueueIfChanged(s)
 	payload := s.speakerQueuePayload()
 	payload["ok"] = true
 	payload["target"] = "speaker"

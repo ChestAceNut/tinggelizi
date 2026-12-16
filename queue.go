@@ -66,6 +66,97 @@ func (a *app) dispatchSpeakerQueueLocked(ctx context.Context, s *browserSession,
 	return a.xiaomi.playQueue(ctx, auth, device, items)
 }
 
+// --- Queue persistence ---------------------------------------------------
+// The speaker queue lives in the encrypted credential record (per owner,
+// per device). Stream URLs are excluded: Raw metadata re-resolves on
+// demand after restart, so no signed URL is stored or replayed stale.
+func (s *browserSession) snapshotPersistedQueue() *persistedSpeakerQueue {
+	if s.queueDeviceID == "" || s.queueDeviceID != s.state.Selected {
+		return s.persistedQueue // another device's queue; preserve untouched
+	}
+	if len(s.speakerQueue) == 0 {
+		return nil
+	}
+	items := make([]persistedQueueItem, 0, len(s.speakerQueue))
+	for _, item := range s.speakerQueue {
+		status := item.Status
+		if status == "resolving" {
+			status = "pending"
+		}
+		items = append(items, persistedQueueItem{
+			QueueID: item.QueueID, AudioID: item.AudioID, Title: item.Title,
+			Name: item.Name, Artist: item.Artist, Album: item.Album, Cover: item.Cover,
+			Duration: item.Duration, SongID: item.SongID, Raw: item.Raw,
+			Quality: item.Quality, Status: status,
+		})
+	}
+	return &persistedSpeakerQueue{
+		DeviceID: s.queueDeviceID, Index: s.speakerIndex, AudioID: s.speakerAudioID,
+		Stopped: s.speakerQueueStopped, Finished: s.speakerQueueFinished, Items: items,
+	}
+}
+
+func (s *browserSession) restorePersistedQueue(q *persistedSpeakerQueue) {
+	if q == nil || len(q.Items) == 0 {
+		return
+	}
+	items := make([]queueItem, 0, min(len(q.Items), 1000))
+	for _, item := range q.Items[:min(len(q.Items), 1000)] {
+		status := item.Status
+		if status == "ready" || status == "resolving" {
+			// URL was not persisted; re-resolve from Raw on demand.
+			if len(item.Raw) > 0 {
+				status = "pending"
+			} else {
+				status = "failed"
+			}
+		}
+		items = append(items, queueItem{
+			QueueID: item.QueueID, AudioID: item.AudioID, Title: item.Title,
+			Name: item.Name, Artist: item.Artist, Album: item.Album, Cover: item.Cover,
+			Duration: item.Duration, SongID: item.SongID, Raw: item.Raw,
+			Quality: item.Quality, Status: status,
+		})
+	}
+	s.speakerQueue = items
+	s.speakerIndex = q.Index
+	if s.speakerIndex < -1 || s.speakerIndex >= len(items) {
+		s.speakerIndex = -1
+	}
+	s.speakerAudioID = q.AudioID
+	s.speakerQueueStopped, s.speakerQueueFinished = q.Stopped, q.Finished
+	s.queueDeviceID = q.DeviceID
+	s.persistedQueue = q
+	s.queueRestored = true // reconcile with device before auto-advance
+	s.persistedQueueSig = s.queueSignature()
+}
+
+func (s *browserSession) queueSignature() string {
+	q := s.snapshotPersistedQueue()
+	if q == nil {
+		return ""
+	}
+	data, _ := json.Marshal(q)
+	return string(data)
+}
+
+// persistQueueIfChanged saves credentials when the queue snapshot moved.
+// Caller holds s.mu.
+func (a *app) persistQueueIfChanged(s *browserSession) {
+	if s.auth == nil || s.owner == "" {
+		return
+	}
+	sig := s.queueSignature()
+	if sig == s.persistedQueueSig {
+		return
+	}
+	s.persistedQueueSig = sig
+	s.persistedQueue = s.snapshotPersistedQueue()
+	a.mu.Lock()
+	a.saveCredentials(s)
+	a.mu.Unlock()
+}
+
 // speakerQueueEntry is the browser-safe view of the server-side XiaoAi queue.
 // Stream URLs and credentials never leave the server.
 type speakerQueueEntry struct {
@@ -137,6 +228,7 @@ func (s *browserSession) speakerQueueSnapshot() []speakerQueueEntry {
 // ahead of earlier ones (LIFO), which is not what users expect.
 // Caller must hold s.mu.
 func (s *browserSession) enqueuePendingLocked(item queueItem) {
+	s.queueDeviceID = s.state.Selected
 	if item.QueueID == "" {
 		item.QueueID = randomHex(8)
 	}
@@ -602,7 +694,10 @@ func (a *app) queueWatchLoop(ctx context.Context, s *browserSession, auth *autho
 		if finished && index+1 >= queueLen {
 			return // order queue ended; enqueueing again restarts the watcher
 		}
-		if stopped && index+1 < queueLen {
+		s.mu.Lock()
+		restored := s.queueRestored
+		s.mu.Unlock()
+		if stopped && index+1 < queueLen && !restored {
 			// Songs were added after the queue ended: play the pending
 			// head (shuffle picks among pending) instead of waiting for
 			// an end event that will never come.
@@ -625,6 +720,10 @@ func (a *app) queueWatchLoop(ctx context.Context, s *browserSession, auth *autho
 			return
 		}
 		staleStatus := s.attachSpeakerQueue(status)
+		if status.Status == 1 {
+			s.queueRestored = false // device confirmed playing; normal advance applies
+		}
+		a.persistQueueIfChanged(s)
 		index, queueLen = s.speakerIndex, len(s.speakerQueue)
 		desired = s.desiredLoopTypeLocked()
 		stopped = s.speakerQueueStopped
@@ -697,6 +796,7 @@ func (a *app) queueWatchLoop(ctx context.Context, s *browserSession, auth *autho
 		s.mu.Lock()
 		if ctx.Err() == nil && s.watchGeneration == generation && s.auth == auth && s.state.Selected == device {
 			s.finishSpeakerQueueLocked()
+			a.persistQueueIfChanged(s)
 			_ = a.xiaomi.control(ctx, auth, device, "pause", 0)
 		}
 		s.mu.Unlock()
@@ -797,6 +897,7 @@ func (a *app) advanceSpeakerQueue(ctx context.Context, s *browserSession, auth *
 		} else {
 			s.queueMessage = "自动下一曲下发失败：" + item.Title
 		}
+		a.persistQueueIfChanged(s)
 		s.mu.Unlock()
 		return err == nil
 	}

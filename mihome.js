@@ -128,6 +128,8 @@
   let pendingPoll;
   let playback = null;
   let polling = false;
+  let playbackRetryTimer = 0;
+  let playbackWanted = false;
   let volumeLevel = 30;
   let volumePendingUntil = 0;
   const clampVolume = (v) => Math.max(0, Math.min(100, Number(v) || 0));
@@ -468,6 +470,7 @@
     }
     alert.textContent = next.syncing ? '' : next.message || '';
     paint();
+    if (next.syncing && account.selected) setTimeout(pollPlayback, 800);
     if (changed || stageChanged || authChanged) {
       window.dispatchEvent(new CustomEvent('mihome-playback', { detail: null }));
       if (account.selected) {
@@ -500,7 +503,8 @@
   }
 
   async function pollPlayback() {
-    if (polling || actionInFlight || pendingPoll || reading) return;
+    if (polling || actionInFlight || pendingPoll || reading) { playbackWanted = true; return; }
+    playbackWanted = false;
     if (!account.selected) { setPlayback(null); return; }
     const selected = account.selected;
     const epoch = selectionEpoch;
@@ -521,16 +525,22 @@
         setPlayback(null);
         setTimeout(readState, 0); // Re-sync so an expired sign-in hides the controls.
       } else if (error.status === 409) {
-        setPlayback(null);
+        // Startup sync holds the session lock; retry soon instead of
+        // blanking playback until the next 2.5s interval.
+        clearTimeout(playbackRetryTimer);
+        playbackRetryTimer = setTimeout(pollPlayback, 600);
       } else {
         // Status poll failed: speaker may be offline. Clear playback and
         // re-read state so presence downgrades instead of staying 在线.
         setPlayback(null);
         alert.textContent = error.message;
         readState();
+        clearTimeout(playbackRetryTimer);
+        playbackRetryTimer = setTimeout(pollPlayback, 1000);
       }
     } finally {
       polling = false;
+      if (playbackWanted) { playbackWanted = false; setTimeout(pollPlayback, 60); }
     }
   }
 
@@ -618,10 +628,12 @@
       const next = await request('state');
       if (epoch === accountEpoch && !actionInFlight && !pendingPoll) { accept(next); schedule(); }
     } catch (error) {
-      if (epoch === accountEpoch && !actionInFlight && error.status !== 409 && stateLoaded) explain(error);
+      if (epoch === accountEpoch && error.status === 409) setTimeout(readState, 600);
+      else if (epoch === accountEpoch && !actionInFlight && stateLoaded) explain(error);
     } finally {
       reading = false;
       if (stateRequested && !actionInFlight && !pendingPoll) readState();
+      else if (playbackWanted) { playbackWanted = false; setTimeout(pollPlayback, 60); }
     }
   }
 

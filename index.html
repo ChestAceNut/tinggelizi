@@ -959,6 +959,42 @@ img,svg,video { max-width:100%; }
     const library = new Map();
     const state = { current: '', queue: [], favorites: new Set(), view: 'online', output: 'local', position: 0, playing: false, pending: false, loopType: 2, queueFinished: false, queueStopped: false, volume: 65, lastVolume: 65, speaker: null, speakerStatus: null, speakerVolume: 30, speakerLastVolume: 30, speakerQueue: [], speakerQueueIndex: -1, optimisticQueue: [], nowName: '', nowArtist: '' };
     const speakerMode = () => state.output === 'speaker' && Boolean(state.speaker);
+    // Local queue persistence: online tracks only (searchId metadata,
+    // no stream URL / blob), restored paused — never autoplay on refresh.
+    let localQueueSig = '';
+    function persistLocalQueue() {
+      try {
+        const tracks = state.queue.map((id) => library.get(id)).filter((t) => t?.searchId)
+          .map((t) => ({ id: t.id, name: t.name, artist: t.artist, album: t.album, cover: t.cover || '', seconds: t.seconds || 0, searchId: t.searchId }));
+        const data = { tracks, current: tracks.some((t) => t.id === state.current) ? state.current : '', position: Math.max(0, Math.floor(state.position || 0)) };
+        const sig = JSON.stringify(data);
+        if (sig === localQueueSig) return;
+        localQueueSig = sig;
+        if (tracks.length) localStorage.setItem('tinggelizi.localQueue.v1', sig);
+        else localStorage.removeItem('tinggelizi.localQueue.v1');
+      } catch { /* storage unavailable */ }
+    }
+    function restoreLocalQueue() {
+      try {
+        const data = JSON.parse(localStorage.getItem('tinggelizi.localQueue.v1') || 'null');
+        if (!data || !Array.isArray(data.tracks)) return;
+        for (const t of data.tracks.slice(0, 1000)) {
+          if (!t?.id || !t.searchId || library.has(t.id)) continue;
+          library.set(t.id, { id: t.id, name: t.name || '在线音乐', artist: t.artist || '', album: t.album || '',
+            cover: t.cover || '', seconds: Number(t.seconds) || 0, url: '', online: true, lyricId: '',
+            resolving: false, pendingResolve: true, searchId: t.searchId });
+          state.queue.push(t.id);
+          const n = Number(String(t.id).replace('online-', ''));
+          if (Number.isFinite(n)) onlineId = Math.max(onlineId, n);
+        }
+        if (data.current && library.has(data.current)) {
+          state.current = data.current;
+          state.position = Math.max(0, Number(data.position) || 0);
+        } else if (state.queue.length) state.current = state.queue[0];
+        localQueueSig = JSON.stringify(data);
+      } catch { /* ignore corrupt saved queue */ }
+    }
+
     // Official XiaoAi loop values: 0 single, 1 list, 2 order, 3 shuffle.
     const loopLabels = { 0: '单曲循环', 1: '列表循环', 2: '顺序播放', 3: '随机播放' };
     try {
@@ -1126,6 +1162,7 @@ img,svg,video { max-width:100%; }
     marqueeReduced.addEventListener?.('change', () => marqueeEls.forEach(marqueeMeasure));
     function setNowTitle(title) { setMarqueeText(npTitle, title); const a=$('np-artist'); if(a) a.textContent=state.nowArtist||''; }
     let activeMedia = '', attempt = 0, toastTimer, volumeSend, localId = 0, onlineId = 0;
+    restoreLocalQueue();
     const lyricScroll = $('lyric-scroll');
     const lyricState = { key: '', lines: [], active: -1, request: 0, retryAt: 0 };
     function paintSpeakerArtwork(status) {
@@ -2073,6 +2110,7 @@ img,svg,video { max-width:100%; }
       queueScrollRaf = requestAnimationFrame(() => { queueScrollRaf = 0; renderQueueWindow(); });
     }
     function renderQueue() {
+      persistLocalQueue();
       const entries = unifiedEntries();
       if (entries.length !== queueCache.count) {
         queueCache.count = entries.length;
@@ -2166,6 +2204,7 @@ img,svg,video { max-width:100%; }
       ++attempt;
       media.pause();
       state.playing = state.pending = false;
+      persistLocalQueue();
     }
     function speakerAdoptKey(detail = state.speakerStatus) {
       return speakerTrackKey(detail) || (state.speaker ? `unknown\u0000${state.speaker.id}` : '');

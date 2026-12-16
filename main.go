@@ -77,22 +77,27 @@ type browserSession struct {
 	// 0 single, 1 list, 2 order, 3 shuffle). This is authoritative for the
 	// server queue; the device may still report a stale mode (e.g. list
 	// loop from the official app) until player_set_loop is applied.
-	speakerLoopType      int
-	speakerLoopKnown     bool
-	speakerLoopSyncAt    time.Time
-	speakerQueueStopped  bool // queue ended (order mode): no current song
-	speakerQueueFinished bool
-	watchCancel          context.CancelFunc
-	watchDone            chan struct{}
-	queueMessage         string
-	voiceCancel          context.CancelFunc
-	voiceDesired         *bool  // nil = no saved choice, takeover defaults on
-	credentialGeneration uint64 // Protected by app.mu.
-	watchGeneration      uint64 // Protected by s.mu; fences stale watcher cleanup.
-	selectionGeneration  uint64 // Protected by s.mu; fences in-flight song resolution.
-	reauthGeneration     uint64 // Protected by s.mu; fences QR creation canceled mid-flight.
-	reauthStarting       bool   // Protected by s.mu.
-	autoBindPending      bool   // fresh MiHome login/restore: bind unbound own speakers on first successful sync
+	speakerLoopType       int
+	speakerLoopKnown      bool
+	speakerLoopSyncAt     time.Time
+	speakerQueueStopped   bool // queue ended (order mode): no current song
+	speakerQueueFinished  bool
+	watchCancel           context.CancelFunc
+	watchDone             chan struct{}
+	queueMessage          string
+	voiceCancel           context.CancelFunc
+	voiceDesired          *bool  // nil = no saved choice, takeover defaults on
+	credentialGeneration  uint64 // Protected by app.mu.
+	watchGeneration       uint64 // Protected by s.mu; fences stale watcher cleanup.
+	selectionGeneration   uint64 // Protected by s.mu; fences in-flight song resolution.
+	reauthGeneration      uint64 // Protected by s.mu; fences QR creation canceled mid-flight.
+	reauthStarting        bool   // Protected by s.mu.
+	autoBindPending       bool   // fresh MiHome login/restore: bind unbound own speakers on first successful sync
+	restoreRefreshPending bool   // restored serviceToken may be stale; refresh before first sync
+	queueDeviceID         string // device speakerQueue belongs to (survives selectSpeaker clear)
+	persistedQueue        *persistedSpeakerQueue
+	persistedQueueSig     string
+	queueRestored         bool // restored queue must reconcile before watcher auto-advances stopped pending
 }
 
 type app struct {
@@ -321,6 +326,7 @@ func (a *app) saveCredentials(s *browserSession) {
 		loop := s.speakerLoopType
 		next.LoopType = &loop
 	}
+	next.Queue = s.snapshotPersistedQueue()
 	if a.persistedByUser == nil {
 		a.persistedByUser = map[string]*persistedCredentials{}
 	}
@@ -366,21 +372,21 @@ func (a *app) restoreAccount(ctx context.Context, owner string, credentials *per
 	if credentials.PassToken == "" {
 		s.state.NetworkReauthRequired = true
 	}
+	if credentials.Queue != nil {
+		s.persistedQueue = credentials.Queue
+		if credentials.Queue.DeviceID != "" && credentials.Queue.DeviceID == credentials.Selected {
+			s.restorePersistedQueue(credentials.Queue)
+		}
+	}
 	a.sessions[owner] = s
 	s.autoBindPending = true
-	// Cached bound speakers are already seeded; sync in background so
-	// the device list appears immediately instead of waiting on Xiaomi.
-	s.syncInFlight = true
-	go func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		a.syncSpeakers(context.Background(), s)
-		s.syncInFlight = false
-		if s.auth != nil {
-			a.maybeStartVoice(s)
-		}
-		a.finishSpeakerSync(s)
-	}()
+	s.restoreRefreshPending = credentials.PassToken != ""
+	// Cached bound speakers/queue are already seeded; sync in background
+	// with automatic retries so the list appears immediately and a stale
+	// token/cloud blip recovers without manual refresh clicks.
+	s.mu.Lock()
+	a.syncSpeakersAsync(s)
+	s.mu.Unlock()
 	return s
 }
 
@@ -518,6 +524,7 @@ func (s *browserSession) selectSpeaker(id string) {
 	s.speakerDispatchAt, s.speakerLoopSyncAt = time.Time{}, time.Time{}
 	s.speakerQueueStopped, s.speakerQueueFinished = false, false
 	s.queueMessage, s.state.VoiceMessage = "", ""
+	s.queueRestored = false
 	s.state.Selected = id
 }
 
@@ -552,8 +559,9 @@ func (a *app) refreshAuthForce(ctx context.Context, s *browserSession, force boo
 	if s.refreshDefinitive {
 		return false, true
 	}
-	if !force && time.Since(s.lastRefreshAttempt) < time.Minute {
-		return true, false // plugin's 60s relogin guard; retry later
+	if (!force && time.Since(s.lastRefreshAttempt) < time.Minute) ||
+		(force && !s.lastRefreshAttempt.IsZero() && time.Since(s.lastRefreshAttempt) < 10*time.Second) {
+		return true, false // avoid hammering passToken exchange on every failed read
 	}
 	s.lastRefreshAttempt = time.Now()
 	fresh, err := a.xiaomi.refresh(ctx, s.auth)
@@ -604,17 +612,39 @@ const retryAfterRefresh = "登录已自动续期，请重试。"
 // syncSpeakersAsync refreshes in background; caller holds s.mu and the
 // snapshot returned to the page already carries cached bound speakers.
 func (a *app) syncSpeakersAsync(s *browserSession) {
-	if s.syncInFlight {
+	if s.syncInFlight || s.auth == nil {
 		return
 	}
 	s.syncInFlight = true
+	auth := s.auth
 	go func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		a.syncSpeakers(context.Background(), s)
-		s.syncInFlight = false
-		a.maybeStartVoice(s)
-		a.finishSpeakerSync(s)
+		for attempt := 0; ; attempt++ {
+			s.mu.Lock()
+			if s.auth != auth || s.state.Stage != "connected" {
+				s.syncInFlight = false
+				s.mu.Unlock()
+				return
+			}
+			ok := a.syncSpeakers(context.Background(), s)
+			if s.auth != nil {
+				a.maybeStartVoice(s)
+			}
+			a.finishSpeakerSync(s)
+			// Startup/cloud recovery: retry quickly a few times instead of
+			// waiting for state polls or manual refresh. After that the
+			// normal 30s state cadence takes over.
+			if ok || s.auth == nil || attempt >= 7 {
+				s.syncInFlight = false
+				s.mu.Unlock()
+				return
+			}
+			s.mu.Unlock()
+			delay := 800 * time.Millisecond << min(attempt, 4)
+			if delay > 12*time.Second {
+				delay = 12 * time.Second
+			}
+			time.Sleep(delay)
+		}
 	}()
 }
 
@@ -623,6 +653,13 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 		return false
 	}
 	s.lastSync = time.Now()
+	if s.restoreRefreshPending {
+		s.restoreRefreshPending = false
+		// Persisted serviceToken may have expired while the process was
+		// down even if ExpiresAt looks fine; exchange passToken first so
+		// the first device/playback reads do not flash unknown/no song.
+		a.refreshAuthForce(ctx, s, true)
+	}
 	// Proactive refresh before the ~12h serviceToken expiry (plugin
 	// refreshes on a 2h timer when near expiry).
 	if s.auth != nil && s.auth.passToken != "" &&
@@ -726,7 +763,11 @@ func (a *app) endpoint(action string) http.HandlerFunc {
 			a.logoutMiHome(w, user, s)
 			return
 		}
-		if !s.mu.TryLock() {
+		if action == "refresh" {
+			// Manual refresh queues behind an in-flight startup sync
+			// instead of 409ing; one click waits and then re-syncs.
+			s.mu.Lock()
+		} else if !s.mu.TryLock() {
 			rejected(w, 409, "正在处理，请稍后再试。")
 			return
 		}
@@ -926,7 +967,7 @@ func (a *app) endpoint(action string) http.HandlerFunc {
 				rejected(w, 401, "请先登录米家。")
 				return
 			}
-			if time.Since(s.lastSync) >= time.Second {
+			if time.Since(s.lastSync) >= time.Second || s.syncFailures > 0 {
 				a.syncSpeakers(r.Context(), s)
 				a.maybeStartVoice(s)
 				a.finishSpeakerSync(s)
@@ -1116,6 +1157,7 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				return
 			}
 			s.attachSpeakerQueue(status)
+			a.persistQueueIfChanged(s)
 			a.startQueueWatcherLocked(s)
 			writeJSON(w, http.StatusOK, status)
 			return
@@ -1227,6 +1269,7 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				return
 			}
 			a.startQueueWatcherLocked(s)
+			a.persistQueueIfChanged(s)
 			payload := s.speakerQueuePayload()
 			payload["ok"] = true
 			writeJSON(w, http.StatusOK, payload)
@@ -1383,6 +1426,7 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				s.speakerSeekAt, s.speakerSeekPos = time.Now(), int64(input.Value)
 			}
 			a.startQueueWatcherLocked(s)
+			a.persistQueueIfChanged(s)
 			payload := s.speakerQueuePayload()
 			payload["ok"] = true
 			writeJSON(w, http.StatusOK, payload)
@@ -1438,11 +1482,14 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 				return
 			}
 			s.speakerQueue = items
+			s.queueDeviceID = s.state.Selected
+			s.queueRestored = false
 			s.speakerIndex = 0
 			s.speakerAudioID = items[0].AudioID
 			s.speakerDispatchAt = time.Now()
 			s.speakerQueueStopped, s.speakerQueueFinished = false, false
 			a.startQueueWatcherLocked(s)
+			a.persistQueueIfChanged(s)
 			payload := s.speakerQueuePayload()
 			payload["ok"] = true
 			payload["queued"] = len(items) - 1

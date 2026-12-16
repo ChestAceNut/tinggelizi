@@ -616,11 +616,15 @@ func (a *app) dispatchVoiceSong(ctx context.Context, s *browserSession, auth *au
 			}
 		}
 		s.speakerQueue = preserved
+		s.queueDeviceID = s.state.Selected
+		s.queueRestored = false
+		a.persistQueueIfChanged(s)
 		s.speakerIndex = 0
 		s.speakerAudioID = audioID
 		s.speakerDispatchAt = time.Now()
 		s.speakerQueueStopped, s.speakerQueueFinished = false, false
 		a.startQueueWatcherLocked(s)
+		a.persistQueueIfChanged(s)
 		s.state.VoiceMessage = messagePrefix + title
 		a.rememberRemote(audioID, title)
 		a.rememberRemoteSong(audioID, entry.song.ID)
@@ -798,6 +802,9 @@ func (a *app) dispatchVoiceArtistQueue(ctx context.Context, s *browserSession, a
 		return errors.New("语音接管已停止或音箱已切换")
 	}
 	s.speakerQueue = items
+	s.queueDeviceID = s.state.Selected
+	s.queueRestored = false
+	a.persistQueueIfChanged(s)
 	s.speakerIndex = 0
 	s.speakerQueueStopped, s.speakerQueueFinished = false, false
 	s.state.VoiceMessage = "已接管歌手「" + artist + "」热门歌曲，共 " + fmt.Sprint(len(items)) + " 首，正在解析第一首"
@@ -846,11 +853,15 @@ func (a *app) dispatchVoiceArtistQueue(ctx context.Context, s *browserSession, a
 	err := a.dispatchSpeakerQueueLocked(ctx, s, auth, device, ordered[:1])
 	if err == nil {
 		s.speakerQueue = ordered
+		s.queueDeviceID = s.state.Selected
+		s.queueRestored = false
+		a.persistQueueIfChanged(s)
 		s.speakerIndex = 0
 		s.speakerAudioID = ordered[0].AudioID
 		s.speakerDispatchAt = time.Now()
 		s.speakerQueueStopped, s.speakerQueueFinished = false, false
 		a.startQueueWatcherLocked(s)
+		a.persistQueueIfChanged(s)
 		s.state.VoiceMessage = "已接管歌手「" + artist + "」热门歌曲，共 " + fmt.Sprint(len(ordered)) + " 首，第一首：" + ordered[0].Title
 		a.rememberRemote(ordered[0].AudioID, ordered[0].Title)
 		a.rememberRemoteSong(ordered[0].AudioID, entries[first].song.ID)

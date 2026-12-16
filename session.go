@@ -43,6 +43,32 @@ type persistedCredentials struct {
 	// browsers render it from the queue snapshot instead of each keeping
 	// their own localStorage copy that can clobber the others.
 	LoopType *int `json:"loopType,omitempty"`
+	// Queue is the XiaoAi queue for Queue.DeviceID. Stream URLs are
+	// deliberately excluded; Raw metadata re-resolves after restart.
+	Queue *persistedSpeakerQueue `json:"queue,omitempty"`
+}
+
+type persistedSpeakerQueue struct {
+	DeviceID string               `json:"deviceId"`
+	Index    int                  `json:"index"`
+	AudioID  string               `json:"audioId,omitempty"`
+	Stopped  bool                 `json:"stopped,omitempty"`
+	Finished bool                 `json:"finished,omitempty"`
+	Items    []persistedQueueItem `json:"items"`
+}
+type persistedQueueItem struct {
+	QueueID  string          `json:"queueId"`
+	AudioID  string          `json:"audioId,omitempty"`
+	Title    string          `json:"title,omitempty"`
+	Name     string          `json:"name,omitempty"`
+	Artist   string          `json:"artist,omitempty"`
+	Album    string          `json:"album,omitempty"`
+	Cover    string          `json:"cover,omitempty"`
+	Duration int64           `json:"duration,omitempty"`
+	SongID   string          `json:"songId,omitempty"`
+	Raw      json.RawMessage `json:"raw,omitempty"`
+	Quality  string          `json:"quality,omitempty"`
+	Status   string          `json:"status,omitempty"`
 }
 
 func loadCredentials(store credentialStore) (*persistedCredentials, error) {
