@@ -1339,12 +1339,12 @@ img,svg,video { max-width:100%; }
           clearPendingSpeakerSeek(); toast('小爱进度调整未确认，请重试'); window.MiHome?.refreshPlayback(); paintTime(); return;
         }
         window.MiHome?.refreshPlayback();
-        if (pending.attempts < 3 && performance.now() - pending.lastAttempt >= 1400) {
+        if (!pending.commandOk && pending.attempts < 3 && performance.now() - pending.lastAttempt >= 1800) {
           pending.attempts++; pending.lastAttempt = performance.now();
           speakerControl('seek', Math.round(expectedSpeakerSeek(pending) * 1000));
         }
         scheduleSpeakerSeekCheck();
-      }, 750);
+      }, 300);
     }
     function beginSpeakerSeek(targetSec) {
       const duration = speakerDuration();
@@ -1353,7 +1353,8 @@ img,svg,video { max-width:100%; }
         playing: state.speakerStatus?.status === 1, key: speakerTrackKey(), durationMs: Math.round(duration * 1000) };
       if (state.speakerStatus) { state.speakerStatus.positionMs = Math.round(target * 1000); state.speakerStatus._receivedAt = performance.now(); }
       resetSpeakerClock(); paintTime();
-      speakerControl('seek', Math.round(target * 1000));
+      const pending = playbackClock.pendingSpeakerSeek;
+      speakerControl('seek', Math.round(target * 1000))?.then((data) => { if (pending && data) pending.commandOk = true; });
       scheduleSpeakerSeekCheck();
     }
     function applyLocalSeek() {
@@ -1687,10 +1688,21 @@ img,svg,video { max-width:100%; }
     function speakerControl(action, value = 0, seed = false, deviceId = state.speaker?.id || '') {
       const api = window.MiHome;
       if (!api) { toast('音箱接口未就绪'); return; }
+      // Optimistic play/pause: flip icon/clock now, roll back on error.
+      let rollback = null;
+      if ((action === 'play' || action === 'pause') && state.speakerStatus) {
+        const prev = state.speakerStatus.status;
+        const prevPos = state.speakerStatus.positionMs;
+        state.speakerStatus.status = action === 'play' ? 1 : 2;
+        state.speakerStatus.positionMs = Math.round(currentPosition() * 1000);
+        state.speakerStatus._receivedAt = performance.now();
+        paintPlayer(); paintTime();
+        rollback = () => { if (state.speakerStatus) { state.speakerStatus.status = prev; state.speakerStatus.positionMs = prevPos; state.speakerStatus._receivedAt = performance.now(); paintPlayer(); paintTime(); } };
+      }
       return api.control(action, value, seed, deviceId).then((data) => {
         applySpeakerQueue(data);
-        setTimeout(() => api.refreshPlayback(), 400);
-      }).catch((error) => toast(error.message || '音箱没有响应'));
+        return data;
+      }).catch((error) => { rollback?.(); toast(error.message || '音箱没有响应'); return null; });
     }
     function textBlock(track, prefix) {
       const content = el('span', 'track-text');
@@ -1873,7 +1885,15 @@ img,svg,video { max-width:100%; }
       return data;
     }
     function playUnifiedEntry(entry) {
-      if (entry.kind === 'local') { select(entry.id); return; }
+      if (entry.kind === 'local') {
+        if (speakerMode()) {
+          const track = library.get(entry.id);
+          if (track?.searchId) window.dispatchEvent(new CustomEvent('online-push', { detail: { searchId: track.searchId, name: track.name } }));
+          else toast('该歌曲无法推送到小爱');
+          return;
+        }
+        select(entry.id); return;
+      }
       if (entry.current || entry.index < 0) return;
       if (entry.status === 'failed') {
         speakerQueueAction('retry', entry.index, entry.queueId).then(() => toast(`重新解析：${entry.name}`)).catch((error) => toast(error.message));
@@ -2301,6 +2321,11 @@ img,svg,video { max-width:100%; }
     window.addEventListener('mihome-notice', (event) => toast(event.detail));
     window.addEventListener('online-queue', (event) => {
       const detail = event.detail || {};
+      if (speakerMode()) { // defense: generic queue must not switch to local
+        const items = Array.isArray(detail.tracks) ? detail.tracks : [];
+        if (items.length) window.dispatchEvent(new CustomEvent('online-push-all', { detail: { ids: items.map((i) => i.searchId).filter(Boolean) } }));
+        return;
+      }
       const items = Array.isArray(detail.tracks) ? detail.tracks : [];
       const ids = items.map(item => {
         const id = `online-${++onlineId}`;

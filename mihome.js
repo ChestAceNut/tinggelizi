@@ -542,7 +542,7 @@
     try {
       const result = await request('control', { body: { action, value, seed, deviceId } });
       if (acceptSnapshot(result)) window.dispatchEvent(new CustomEvent('speaker-queue', { detail: result }));
-      setTimeout(pollPlayback, 350);
+      setTimeout(pollPlayback, 60);
       return result;
     } catch (error) {
       if (error.status === 401 || error.status === 409 || error.status === 503) readState();
@@ -641,7 +641,11 @@
   reauth.addEventListener('click', () => perform('reauth'));
   reauthCancel.addEventListener('click', () => perform('cancel-reauth'));
   logout.addEventListener('click', () => perform('logout'));
-  miToggle.addEventListener('click', () => performControl(playback?.status === 1 ? 'pause' : 'play'));
+  miToggle.addEventListener('click', () => {
+    const action = playback?.status === 1 ? 'pause' : 'play';
+    if (playback) { playback = { ...playback, status: action === 'play' ? 1 : 2 }; paintControl(); }
+    performControl(action);
+  });
   $('mi-prev').addEventListener('click', () => performControl('prev'));
   $('mi-next').addEventListener('click', () => performControl('next'));
   miLoop.addEventListener('change', () => { window.dispatchEvent(new CustomEvent('tinggelizi-loop-mode', { detail: Number(miLoop.value) })); performControl('loop', Number(miLoop.value)); });
@@ -650,7 +654,10 @@
     miSeek.style.setProperty('--fill', `${100 * Number(miSeek.value) / Math.max(1, Number(miSeek.max))}%`);
   });
   miSeek.addEventListener('change', () => {
-    if (!miSeek.disabled) performControl('seek', Math.round(Number(miSeek.value)));
+    if (!miSeek.disabled) {
+      if (playback) { playback = { ...playback, positionMs: Math.round(Number(miSeek.value)) }; paintControl(); }
+      performControl('seek', Math.round(Number(miSeek.value)));
+    }
   });
   miVolume.addEventListener('input', () => {
     volumeLevel = clampVolume(miVolume.value);
