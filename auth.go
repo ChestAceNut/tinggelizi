@@ -267,7 +267,7 @@ func (b *bindingStore) remember(devices []speaker) {
 	}
 }
 
-// placeholders returns bound speakers as offline identity-only entries.
+// placeholders returns bound speakers as unknown-presence identity-only entries.
 func (b *bindingStore) placeholders() []speaker {
 	all := b.all()
 	out := make([]speaker, 0, len(all))
@@ -276,7 +276,7 @@ func (b *bindingStore) placeholders() []speaker {
 		if name == "" {
 			name = "小爱音箱"
 		}
-		out = append(out, speaker{ID: id, Name: name, Hardware: v.Hardware, Model: v.Model, MAC: v.MAC, Presence: "offline"})
+		out = append(out, speaker{ID: id, Name: name, Hardware: v.Hardware, Model: v.Model, MAC: v.MAC, Presence: ""})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

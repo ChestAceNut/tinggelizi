@@ -79,7 +79,7 @@ func (x xiaomi) voiceRequests(ctx context.Context, auth *authorization, device, 
 	if errors.Is(err, errExpired) && errors.Is(fallbackErr, errExpired) {
 		return nil, errExpired
 	}
-	return nil, &voiceReadError{Category: "对话记录接口与 ubus 均失败", Err: fmt.Errorf("%v；ubus：%v", err, fallbackErr)}
+	return nil, &voiceReadError{Category: "小米服务暂时不可用", Err: errProvider}
 }
 
 func (x xiaomi) voiceRequestsConversation(ctx context.Context, auth *authorization, device, hardware string) ([]voiceRequest, error) {
@@ -153,7 +153,7 @@ func (x xiaomi) voiceRequestsConversation(ctx context.Context, auth *authorizati
 }
 
 func (x xiaomi) voiceRequestsUbus(ctx context.Context, auth *authorization, device string) ([]voiceRequest, error) {
-	data, err := x.ubus(ctx, auth, device, "mibrain", "nlp_result_get", map[string]any{}, nil)
+	data, err := x.ubusRead(ctx, auth, device, "mibrain", "nlp_result_get", map[string]any{})
 	if err != nil {
 		if errors.Is(err, errExpired) {
 			return nil, err
@@ -1025,15 +1025,16 @@ func (a *app) voiceLoop(ctx context.Context, s *browserSession, auth *authorizat
 				s.mu.Unlock()
 				return
 			}
+			if failures == 0 {
+				s.mu.Lock()
+				a.refreshAuthForce(ctx, s, true)
+				s.mu.Unlock()
+			}
 			failures++
 			s.mu.Lock()
 			if ctx.Err() == nil && s.auth == auth && s.state.Selected == device && !strings.HasPrefix(s.state.VoiceMessage, "已接管") {
 				if failures >= 3 {
-					if errors.Is(err, errProvider) {
-						s.state.VoiceMessage = "小米服务暂时不可用，语音接管自动重试中"
-					} else {
-						s.state.VoiceMessage = "读取语音记录失败：" + err.Error()
-					}
+					s.state.VoiceMessage = "小米服务暂时不可用，语音接管自动重试中"
 				} else if !initialized {
 					s.state.VoiceMessage = "运行中"
 				}

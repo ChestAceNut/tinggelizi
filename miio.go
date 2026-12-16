@@ -134,7 +134,7 @@ func (x xiaomi) miioDevices(ctx context.Context, auth *authorization) ([]map[str
 	} {
 		req.AddCookie(c)
 	}
-	client := http.Client{Transport: x.transport}
+	client := http.Client{Transport: x.httpTransport()}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, "fail"

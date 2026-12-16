@@ -23,9 +23,11 @@ import (
 )
 
 const (
-	accountURL = "https://account.xiaomi.com"
-	minaURL    = "https://api2.mina.mi.com"
-	maxReply   = 1 << 20
+	accountURL      = "https://account.xiaomi.com"
+	minaURL         = "https://api2.mina.mi.com"
+	minaFallbackURL = "https://api.mina.mi.com"
+	minaSoundURL    = "https://api2.mina.xiaoaisound.com"
+	maxReply        = 1 << 20
 )
 
 // Xiaomi hands out regional hosts per account (for example a login poll on
@@ -49,6 +51,19 @@ var (
 )
 
 type xiaomi struct{ transport http.RoundTripper }
+
+// Xiaomi cloud is domestic direct traffic. Never inherit HTTP(S)_PROXY:
+// a stale WSL/container proxy makes an online speaker look unavailable.
+func (x xiaomi) httpTransport() http.RoundTripper {
+	if x.transport != nil {
+		return x.transport
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
+}
+
+var minaReadBases = []string{minaURL, minaFallbackURL, minaSoundURL}
 
 type challenge struct {
 	deviceID  string
@@ -124,7 +139,7 @@ func (x xiaomi) get(ctx context.Context, address, deviceID string, jar http.Cook
 	for _, cookie := range cookies {
 		req.AddCookie(cookie)
 	}
-	client := http.Client{Transport: x.transport, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: x.httpTransport(), Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, nil, errProvider
@@ -355,12 +370,29 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 	// so the diagnostic line can say why an extra source failed (the
 	// user's v3 device_list fails while v2 works; mijia 401 is expected
 	// for a micoapi token).
-	fetch := func(version string, master bool) ([]map[string]any, string, error) {
-		address := minaURL + "/admin/" + version + "/device_list?requestId=app_android_" + randomHex(12)
-		if master {
-			address += "&master=1"
+	fetch := func(version string, master bool, fallback ...bool) ([]map[string]any, string, error) {
+		var res *http.Response
+		var body []byte
+		var err error
+		bases := []string{minaURL}
+		if len(fallback) > 0 && fallback[0] {
+			bases = minaReadBases
 		}
-		res, body, err := x.get(ctx, address, auth.deviceID, nil, cookies...)
+		for _, base := range bases {
+			address := base + "/admin/" + version + "/device_list?requestId=app_android_" + randomHex(12)
+			if master {
+				address += "&master=1"
+			}
+			attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+			res, body, err = x.get(attempt, address, auth.deviceID, nil, cookies...)
+			cancel()
+			if err == nil && res.StatusCode == http.StatusOK {
+				break
+			}
+			if res != nil && (res.StatusCode == 401 || res.StatusCode == 403) {
+				break
+			}
+		}
 		if err != nil {
 			return nil, "fail", err
 		}
@@ -385,7 +417,7 @@ func (x xiaomi) speakers(ctx context.Context, auth *authorization) ([]speaker, e
 		}
 		return result.Data, "ok", nil
 	}
-	rows, _, err := fetch("v2", true)
+	rows, _, err := fetch("v2", true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -990,7 +1022,7 @@ func (x xiaomi) postForm(ctx context.Context, address, deviceID string, form url
 	for _, c := range cookies {
 		req.AddCookie(c)
 	}
-	client := http.Client{Transport: x.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: x.httpTransport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, nil, errProvider
@@ -1010,6 +1042,12 @@ type ubusReply struct {
 }
 
 func (x xiaomi) ubus(ctx context.Context, auth *authorization, device, path, method string, message any, query url.Values) (json.RawMessage, error) {
+	return x.ubusBases(ctx, auth, device, path, method, message, query, []string{minaURL})
+}
+func (x xiaomi) ubusRead(ctx context.Context, auth *authorization, device, path, method string, message any) (json.RawMessage, error) {
+	return x.ubusBases(ctx, auth, device, path, method, message, nil, minaReadBases)
+}
+func (x xiaomi) ubusBases(ctx context.Context, auth *authorization, device, path, method string, message any, query url.Values, bases []string) (json.RawMessage, error) {
 	encoded, err := json.Marshal(message)
 	if err != nil {
 		return nil, errProvider
@@ -1020,12 +1058,23 @@ func (x xiaomi) ubus(ctx context.Context, auth *authorization, device, path, met
 		"deviceId": {device}, "path": {path}, "method": {method},
 		"message": {string(encoded)}, "requestId": {"app_android_" + randomHex(12)},
 	}
-	address := minaURL + "/remote/ubus"
-	if query != nil && len(query) > 0 {
-		address += "?" + query.Encode()
+	var res *http.Response
+	var body []byte
+	for _, base := range bases {
+		address := base + "/remote/ubus"
+		if query != nil && len(query) > 0 {
+			address += "?" + query.Encode()
+		}
+		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+		res, body, err = x.postForm(attempt, address, auth.deviceID, form, cookie("userId", auth.userID), cookie("serviceToken", auth.serviceToken), cookie("channel", "MI_APP_STORE"))
+		cancel()
+		if err == nil && res.StatusCode == http.StatusOK {
+			break
+		}
+		if res != nil && (res.StatusCode == 401 || res.StatusCode == 403) {
+			break
+		}
 	}
-	res, body, err := x.postForm(ctx, address, auth.deviceID, form,
-		cookie("userId", auth.userID), cookie("serviceToken", auth.serviceToken), cookie("channel", "MI_APP_STORE"))
 	if err != nil {
 		return nil, err
 	}
@@ -1080,7 +1129,7 @@ func deviceResultCode(data json.RawMessage) int {
 }
 
 func (x xiaomi) playbackStatus(ctx context.Context, auth *authorization, device string) (*playback, error) {
-	data, err := x.ubus(ctx, auth, device, "mediaplayer", "player_get_play_status", map[string]any{}, nil)
+	data, err := x.ubusRead(ctx, auth, device, "mediaplayer", "player_get_play_status", map[string]any{})
 	if err != nil {
 		return nil, err
 	}

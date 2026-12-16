@@ -233,19 +233,15 @@ func (s *browserSession) markPlaybackOK(id string, now time.Time) {
 	s.setPresence(id, "online")
 }
 
-// markPlaybackFailure: first failed status poll downgrades online to
-// unknown, a second consecutive one marks offline. Never stays online.
+// markPlaybackFailure: cloud failure is not speaker-offline evidence.
+// Presence becomes unknown; only explicit device_list evidence is offline.
 func (s *browserSession) markPlaybackFailure(id string, now time.Time) {
 	if s.playbackEvidenceID != id || now.Sub(s.playbackFailAt) > 2*time.Minute {
 		s.playbackFailures = 0
 	}
 	s.playbackEvidenceID, s.playbackFailAt = id, now
 	s.playbackFailures++
-	if s.playbackFailures >= 2 {
-		s.setPresence(id, "offline")
-	} else {
-		s.setPresence(id, "")
-	}
+	s.setPresence(id, "")
 }
 
 // applyPlaybackEvidence reconciles a fresh device_list snapshot with
@@ -258,9 +254,7 @@ func (s *browserSession) applyPlaybackEvidence(devices []speaker, now time.Time)
 			continue
 		}
 		switch {
-		case s.playbackFailures >= 2 && now.Sub(s.playbackFailAt) <= time.Minute:
-			devices[i].Presence = "offline"
-		case s.playbackFailures == 1 && now.Sub(s.playbackFailAt) <= time.Minute:
+		case s.playbackFailures >= 1 && now.Sub(s.playbackFailAt) <= time.Minute:
 			devices[i].Presence = ""
 		case devices[i].Presence == "" && !s.playbackOKAt.IsZero() && now.Sub(s.playbackOKAt) <= presenceTTL:
 			devices[i].Presence = "online"
@@ -549,13 +543,16 @@ func (a *app) finishSpeakerSync(s *browserSession) {
 // (refreshed, or transient failure worth retrying); definitive=true means
 // the grant itself is dead and only re-scanning helps. Caller holds s.mu.
 func (a *app) refreshAuth(ctx context.Context, s *browserSession) (kept, definitive bool) {
+	return a.refreshAuthForce(ctx, s, false)
+}
+func (a *app) refreshAuthForce(ctx context.Context, s *browserSession, force bool) (kept, definitive bool) {
 	if s.auth == nil || s.auth.passToken == "" {
 		return false, true
 	}
 	if s.refreshDefinitive {
 		return false, true
 	}
-	if time.Since(s.lastRefreshAttempt) < time.Minute {
+	if !force && time.Since(s.lastRefreshAttempt) < time.Minute {
 		return true, false // plugin's 60s relogin guard; retry later
 	}
 	s.lastRefreshAttempt = time.Now()
@@ -633,8 +630,10 @@ func (a *app) syncSpeakers(ctx context.Context, s *browserSession) bool {
 		a.refreshAuth(ctx, s)
 	}
 	devices, err := a.xiaomi.speakers(ctx, s.auth)
-	if errors.Is(err, errExpired) {
-		if kept, definitive := a.refreshAuth(ctx, s); kept && !definitive {
+	if err != nil && s.auth.passToken != "" {
+		// A stale serviceToken can surface as generic provider failure,
+		// not only 401. Exchange passToken once and retry the read.
+		if kept, definitive := a.refreshAuthForce(ctx, s, true); kept && !definitive {
 			devices, err = a.xiaomi.speakers(ctx, s.auth)
 		}
 	}
@@ -1074,6 +1073,14 @@ func (a *app) mediaEndpoint(action string) http.HandlerFunc {
 			s.mu.Unlock()
 			locked = false
 			status, err := a.xiaomi.playbackStatus(r.Context(), auth, selected)
+			if err != nil && auth.passToken != "" {
+				s.mu.Lock()
+				kept, definitive := a.refreshAuthForce(r.Context(), s, true)
+				s.mu.Unlock()
+				if kept && !definitive {
+					status, err = a.xiaomi.playbackStatus(r.Context(), auth, selected)
+				}
+			}
 			var titleErr error
 			if err == nil {
 				titleErr = a.populatePlaybackTitle(r.Context(), status, auth, selected)
