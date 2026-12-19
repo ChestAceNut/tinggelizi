@@ -14,9 +14,6 @@ ui-*.png
 UI.patch
 VERIFICATION.txt
 *_test.go
-!voice_queue_control_test.go
-!source_delete_test.go
-
 
 
 
