@@ -1054,6 +1054,37 @@ func (a *app) toggleSource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": input.Enabled})
 }
 
+func (a *app) deleteSource(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ID string `json:"id"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+		rejected(w, http.StatusBadRequest, "音源参数无效。")
+		return
+	}
+	input.ID = strings.TrimSpace(input.ID)
+	if input.ID == "" || len(input.ID) > 200 {
+		rejected(w, http.StatusBadRequest, "音源 ID 无效。")
+		return
+	}
+	u, _ := a.currentUser(r)
+	if !a.rateAllowed("source-delete|"+u.Name, 60) {
+		rejected(w, http.StatusTooManyRequests, "操作太频繁，请稍后再试。")
+		return
+	}
+	password, ok := a.verifySourceAdmin(w, r)
+	if !ok {
+		return
+	}
+	if err := a.lxClient().deleteSource(r.Context(), u, password, input.ID); err != nil {
+		sourceFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": input.ID})
+}
+
 func (a *app) onlineEndpoint(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch action {
@@ -1063,13 +1094,15 @@ func (a *app) onlineEndpoint(action string) http.HandlerFunc {
 			a.playSong(w, r)
 		case "sources":
 			a.listSources(w, r)
-		case "import", "toggle":
+		case "import", "toggle", "delete":
 			// Source upload/toggle verify the Luoxue admin password
 			// server-side; login is enforced globally.
 			if action == "import" {
 				a.importSource(w, r)
-			} else {
+			} else if action == "toggle" {
 				a.toggleSource(w, r)
+			} else {
+				a.deleteSource(w, r)
 			}
 		default:
 			rejected(w, http.StatusNotFound, "未知操作。")

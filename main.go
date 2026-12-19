@@ -1578,6 +1578,7 @@ func newBootstrapApp(host string, provider xiaomi, media *mediaStore, lx *lxClie
 	mux.HandleFunc("POST "+api+"/song", a.onlineEndpoint("song"))
 	mux.HandleFunc("POST "+api+"/source/import", a.onlineEndpoint("import"))
 	mux.HandleFunc("POST "+api+"/source/toggle", a.onlineEndpoint("toggle"))
+	mux.HandleFunc("POST "+api+"/source/delete", a.onlineEndpoint("delete"))
 	mux.HandleFunc("GET "+api+"/lx", a.lxEndpoint("address"))
 	mux.HandleFunc("GET "+api+"/lx-status", a.lxEndpoint("status"))
 	mux.HandleFunc("POST "+api+"/lx", a.lxEndpoint("set"))

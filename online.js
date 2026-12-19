@@ -41,7 +41,7 @@
     const list = document.getElementById('lx-scroll'); if (list) list.scrollTop = 0;
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
-  let sourceBusy = false;
+  let sourceLoadPromise = null;
   // Navigation SSOT: view comes from index.html state.view (hash +
   // body[data-view] are its mirrors); everything online-search lives
   // here and tabs/platforms/placeholder are derived by paintNav().
@@ -432,7 +432,13 @@ async function queueNextOnSpeaker(song, button) {
       toggle.setAttribute('aria-label', `${entry.enabled ? '停用' : '启用'}音源：${entry.name}`);
       toggle.title = entry.enabled ? '停用' : '启用';
       toggle.addEventListener('click', () => toggleSource(entry, toggle));
-      item.append(dot, text, toggle);
+      const actions = element('div', 'lx-source-actions');
+      const remove = element('button', 'lx-act lx-source-delete', '删除');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `删除音源：${entry.name}`);
+      remove.addEventListener('click', () => deleteSource(entry));
+      actions.append(toggle, remove);
+      item.append(dot, text, actions);
       return item;
     }));
   }
@@ -538,37 +544,41 @@ async function queueNextOnSpeaker(song, button) {
     $('side-lx-dot').className = 'dot' + (connected ? ' on' : '');
     $('side-lx').textContent = label;
   }
-  async function loadSources() {
-    if (sourceBusy) return;
-    sourceBusy = true;
+  function loadSources(force = false) {
+    if (sourceDeletePending && !force) return sourceLoadPromise || Promise.resolve();
+    if (sourceLoadPromise) return sourceLoadPromise;
     refreshButton.disabled = true;
-    try {
-      const data = await request('sources', { password: adminPasswordInput?.value || '' });
-      const list = Array.isArray(data.sources) ? data.sources : [];
-      renderSources(list);
-      const enabled = list.filter((entry) => entry.enabled).length;
-      setLXStatus(true, enabled ? `洛雪音源 ${enabled} 个启用` : '洛雪已连接 · 音源未启用');
-      sourceAlert.textContent = '';
-    } catch (error) {
-      sourceList.replaceChildren();
-      explainSource(error);
-      // Probe actual connectivity before claiming "未连接".
-      let connected = false;
-      try { connected = Boolean((await request('lx-status')).connected); } catch { connected = false; }
-      if (connected) {
-        sourceCount.textContent = '已连接';
-        setLXStatus(true, '洛雪已连接');
-      } else {
-        sourceCount.textContent = '未连接';
-        setLXStatus(false, '洛雪音源未连接');
+    sourceLoadPromise = (async () => {
+      try {
+        const data = await request('sources', { password: adminPasswordInput?.value || '' });
+        const list = Array.isArray(data.sources) ? data.sources : [];
+        renderSources(list);
+        const enabled = list.filter((entry) => entry.enabled).length;
+        setLXStatus(true, enabled ? `洛雪音源 ${enabled} 个启用` : '洛雪已连接 · 音源未启用');
+        sourceAlert.textContent = '';
+      } catch (error) {
+        sourceList.replaceChildren();
+        explainSource(error);
+        // Probe actual connectivity before claiming "未连接".
+        let connected = false;
+        try { connected = Boolean((await request('lx-status')).connected); } catch { connected = false; }
+        if (connected) {
+          sourceCount.textContent = '已连接';
+          setLXStatus(true, '洛雪已连接');
+        } else {
+          sourceCount.textContent = '未连接';
+          setLXStatus(false, '洛雪音源未连接');
+        }
+      } finally {
+        sourceLoadPromise = null;
+        refreshButton.disabled = false;
       }
-    } finally {
-      sourceBusy = false;
-      refreshButton.disabled = false;
-    }
+    })();
+    return sourceLoadPromise;
   }
 
   async function toggleSource(entry, button) {
+    if (sourceDeletePending) return;
     button.disabled = true;
     try {
       await request('source/toggle', {
@@ -584,7 +594,76 @@ async function queueNextOnSpeaker(song, button) {
     }
   }
 
+  function confirmSourceDelete(entry) {
+    return new Promise((resolve) => {
+      const dialog = element('dialog', 'lx-source-confirm');
+      dialog.setAttribute('role', 'alertdialog');
+      dialog.setAttribute('aria-labelledby', 'lx-source-delete-title');
+      dialog.setAttribute('aria-describedby', 'lx-source-delete-description');
+      const title = element('h2', '', '删除音源');
+      title.id = 'lx-source-delete-title';
+      const message = element('p', '', `确定删除公开音源“${entry.name}”？这会影响所有用户，删除后需要重新导入才能恢复。`);
+      message.id = 'lx-source-delete-description';
+      const actions = element('div', 'mi-modal-actions');
+      const cancel = element('button', 'mi-quiet-button', '取消');
+      cancel.type = 'button';
+      const confirm = element('button', 'mi-primary', '确认删除');
+      confirm.type = 'button';
+      cancel.addEventListener('click', () => dialog.close());
+      confirm.addEventListener('click', () => dialog.close('delete'));
+      dialog.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') event.stopPropagation();
+      });
+      dialog.addEventListener('close', () => {
+        const confirmed = dialog.returnValue === 'delete';
+        dialog.remove();
+        resolve(confirmed);
+      });
+      actions.append(cancel, confirm);
+      dialog.append(title, message, actions);
+      document.body.append(dialog);
+      dialog.showModal();
+      cancel.focus();
+    });
+  }
+
+  let sourceDeletePending = false;
+  async function deleteSource(entry) {
+    if (sourceDeletePending) return;
+    if (importBusy) {
+      sourceAlert.textContent = '请等待当前导入完成。';
+      return;
+    }
+    sourceDeletePending = true;
+    try {
+      adminPassword();
+      if (!await confirmSourceDelete(entry)) return;
+      if (sourceLoadPromise) await sourceLoadPromise;
+      refreshButton.disabled = true;
+      for (const action of sourceList.querySelectorAll('.lx-source-delete')) action.disabled = true;
+      for (const action of sourceList.querySelectorAll('.lx-switch')) action.disabled = true;
+      for (const control of [importURL, importButton, uploadScript, uploadButton, fileInput, fileButton]) control.disabled = true;
+      await request('source/delete', {
+        method: 'POST', password: adminPassword(),
+        body: { id: entry.id }
+      });
+      await loadSources(true);
+      sourceAlert.textContent = sourceAlert.textContent
+        ? `已删除：${entry.name}；列表刷新失败：${sourceAlert.textContent}`
+        : `已删除：${entry.name}`;
+    } catch (error) {
+      explainSource(error);
+    } finally {
+      for (const action of sourceList.querySelectorAll('.lx-source-delete')) action.disabled = false;
+      for (const action of sourceList.querySelectorAll('.lx-switch')) action.disabled = false;
+      for (const control of [importURL, importButton, uploadScript, uploadButton, fileInput, fileButton]) control.disabled = false;
+      refreshButton.disabled = false;
+      sourceDeletePending = false;
+    }
+  }
+
   async function importFromURL() {
+    if (sourceDeletePending) return;
     const url = importURL.value.trim();
     if (!url) {
       sourceAlert.textContent = '先填入音源脚本地址。';
@@ -618,6 +697,7 @@ async function queueNextOnSpeaker(song, button) {
     fileInput.disabled = busy;
   }
   async function importScript(script, filename, button, busyText, idleText, onDone) {
+    if (sourceDeletePending) return false;
     if (importBusy) return false;
     setImportBusy(true);
     button.textContent = busyText;

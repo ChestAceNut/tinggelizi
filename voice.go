@@ -236,6 +236,7 @@ type voiceIntentKind int
 const (
 	voiceSongIntent voiceIntentKind = iota
 	voiceArtistIntent
+	voiceControlIntent
 )
 
 // voiceIntent is a parsed spoken music request. Artist intents queue the
@@ -245,16 +246,71 @@ type voiceIntent struct {
 	Query       string // search text for a song intent
 	Artist      string
 	Song        string
-	MaybeArtist bool // 我想听<name>: exact singer match wins, else song search
+	MaybeArtist bool   // 我想听<name>: exact singer match wins, else song search
+	Control     string // next|prev
+}
+
+func normalizeVoiceControlText(value string) string {
+	query := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(value), "小爱同学"))
+	query = strings.TrimLeftFunc(query, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("，,：:。．.", r) })
+	query = strings.TrimRightFunc(query, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("，,：:。．.", r) })
+	for _, prefix := range []string{"请", "帮我", "给我"} {
+		query = strings.TrimSpace(strings.TrimPrefix(query, prefix))
+	}
+	for _, prefix := range []string{"播放", "切换到", "切换", "换到"} {
+		query = strings.TrimSpace(strings.TrimPrefix(query, prefix))
+	}
+	for _, suffix := range []string{"吧", "呢", "一下"} {
+		query = strings.TrimSpace(strings.TrimSuffix(query, suffix))
+	}
+	return query
+}
+
+func voiceQueueControlAction(query string) string {
+	switch strings.ToLower(strings.TrimSpace(query)) {
+	case "下一首", "下一首歌", "下一首歌曲", "下一首音乐", "下一曲", "下一曲歌", "下一曲歌曲", "下首", "下首歌", "下曲", "下一个", "next", "换一首", "换首歌", "切歌":
+		return "next"
+	case "上一首", "上一首歌", "上一首歌曲", "上一首音乐", "上一曲", "上一曲歌", "上一曲歌曲", "上首", "上首歌", "上曲", "上一个", "previous", "prev":
+		return "prev"
+	default:
+		return ""
+	}
 }
 
 func voiceControlCommand(rest string) bool {
-	for _, prefix := range []string{"暂停", "继续", "恢复", "停止", "下一首", "上一首", "下首", "上首", "切歌", "音量", "大声", "小声", "声音", "静音", "循环", "随机", "单曲", "列表", "顺序", "关闭", "关掉", "打开", "快进", "快退", "重播", "再放一遍"} {
+	if voiceQueueControlAction(normalizeVoiceControlText(rest)) != "" {
+		return true
+	}
+	for _, prefix := range []string{"暂停", "继续", "恢复", "停止", "切歌", "音量", "大声", "小声", "声音", "静音", "循环", "随机", "单曲", "列表", "顺序", "关闭", "关掉", "打开", "快进", "快退", "重播", "再放一遍"} {
 		if strings.HasPrefix(rest, prefix) {
 			return true
 		}
 	}
 	return false
+}
+
+// parseVoiceControlAction maps explicit next/previous voice commands to the
+// server queue. The speaker may still be in single-loop mode, so relying on
+// its own next command can repeat the current item instead of dispatching the
+// next queued song.
+func parseVoiceControlAction(request voiceRequest) (string, bool) {
+	domain, action := strings.ToLower(request.Domain), strings.ToLower(request.Action)
+	if domain != "" && !strings.Contains(domain, "music") && !strings.Contains(domain, "audio") {
+		return "", false
+	}
+	if action != "" && !strings.Contains(action, "play") && !strings.Contains(action, "control") &&
+		!strings.Contains(action, "next") && !strings.Contains(action, "prev") {
+		return "", false
+	}
+	control := voiceQueueControlAction(normalizeVoiceControlText(request.Query))
+	return control, control != ""
+}
+
+func parseVoiceRequest(request voiceRequest) (voiceIntent, bool) {
+	if control, ok := parseVoiceControlAction(request); ok {
+		return voiceIntent{Kind: voiceControlIntent, Control: control}, true
+	}
+	return parseVoiceIntent(request)
 }
 
 func trimVoiceTail(value string) string {
@@ -874,6 +930,10 @@ func (a *app) handleVoiceIntent(ctx context.Context, s *browserSession, auth *au
 		}
 		s.mu.Unlock()
 	}
+	if intent.Kind == voiceControlIntent {
+		a.handleVoiceQueueControl(ctx, s, auth, device, intent.Control)
+		return
+	}
 	if intent.Kind == voiceArtistIntent || intent.MaybeArtist {
 		candidate := intent.Artist
 		if intent.MaybeArtist {
@@ -911,6 +971,61 @@ func (a *app) handleVoiceIntent(ctx context.Context, s *browserSession, auth *au
 		fail("推送失败：" + err.Error())
 		log.Printf("voice playback failed: %v", err)
 	}
+}
+
+// handleVoiceQueueControl advances the server-owned playlist for explicit
+// voice next/previous commands. Only the selected queue item is dispatched,
+// so the speaker's single-loop setting cannot trap a voice next command on the
+// same song.
+func (a *app) handleVoiceQueueControl(ctx context.Context, s *browserSession, auth *authorization, device, action string) {
+	direction := 1
+	if action == "prev" {
+		direction = -1
+	} else if action != "next" {
+		return
+	}
+	s.mu.Lock()
+	if ctx.Err() != nil || s.auth != auth || s.state.Selected != device || s.voiceCancel == nil {
+		s.mu.Unlock()
+		return
+	}
+	if len(s.speakerQueue) == 0 {
+		s.state.VoiceMessage = "队列里还没有待播歌曲"
+		s.mu.Unlock()
+		return
+	}
+	loopType := s.desiredLoopTypeLocked()
+	target := manualQueueTarget(s.speakerIndex, len(s.speakerQueue), loopType, direction, func(n int) int {
+		return int(time.Now().UnixNano() % int64(n))
+	})
+	if target < 0 {
+		if direction > 0 {
+			s.state.VoiceMessage = "队列里没有下一首"
+		} else {
+			s.state.VoiceMessage = "已经是队列第一首"
+		}
+		s.mu.Unlock()
+		return
+	}
+	if s.speakerQueue[target].QueueID == "" {
+		s.speakerQueue[target].QueueID = randomHex(8)
+	}
+	queueID := s.speakerQueue[target].QueueID
+	s.mu.Unlock()
+
+	if !a.advanceSpeakerQueue(ctx, s, auth, device, target, loopType) {
+		return
+	}
+	s.mu.Lock()
+	if ctx.Err() == nil && s.auth == auth && s.state.Selected == device && target < len(s.speakerQueue) &&
+		s.speakerQueue[target].QueueID == queueID && s.speakerIndex == target {
+		if direction > 0 {
+			s.state.VoiceMessage = "已切换到下一首：" + s.speakerQueue[target].Name
+		} else {
+			s.state.VoiceMessage = "已切换到上一首：" + s.speakerQueue[target].Name
+		}
+	}
+	s.mu.Unlock()
 }
 
 // checkTrialTakeover is independent of conversation history: if the speaker
@@ -1050,7 +1165,7 @@ func (a *app) voiceLoop(ctx context.Context, s *browserSession, auth *authorizat
 			if _, exists := seen[key]; exists {
 				continue
 			}
-			if intent, ok := parseVoiceIntent(request); ok {
+			if intent, ok := parseVoiceRequest(request); ok {
 				pending = append(pending, intent)
 			}
 		}
@@ -1059,20 +1174,29 @@ func (a *app) voiceLoop(ctx context.Context, s *browserSession, auth *authorizat
 			seen = current
 			continue
 		}
-		seen = current
 		if len(pending) == 0 {
+			seen = current
 			continue
 		}
 		// nlp_result_get normally returns newest first; execute only the newest music command.
 		if !s.mu.TryLock() {
+			// Do not consume a new request while the queue/session is busy.
+			// The next poll can retry it after the lock becomes available.
 			continue
 		}
 		if ctx.Err() != nil || s.auth != auth || s.state.Selected != device || s.voiceCancel == nil {
 			s.mu.Unlock()
 			return
 		}
+		seen = current
 		intent := pending[0]
-		if intent.Kind == voiceArtistIntent {
+		if intent.Kind == voiceControlIntent {
+			if intent.Control == "prev" {
+				s.state.VoiceMessage = "正在切换到上一曲"
+			} else {
+				s.state.VoiceMessage = "正在切换到下一曲"
+			}
+		} else if intent.Kind == voiceArtistIntent {
 			s.state.VoiceMessage = "正在搜索歌手热门歌曲：" + intent.Artist
 		} else {
 			s.state.VoiceMessage = "正在搜索：" + intent.Query

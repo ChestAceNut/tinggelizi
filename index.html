@@ -84,9 +84,9 @@ tbody tr:hover { background:#eeede6; }
 .number { color:var(--quiet); font-size:11px; font-variant-numeric:tabular-nums; }
 .track-button { display:flex; align-items:center; gap:12px; width:100%; padding:8px 0; text-align:left; }
 .track-text { display:block; min-width:0; }
-.track-text strong, .track-text span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.track-text strong { font-size:13px; font-weight:550; }
-.track-text span { margin-top:5px; color:var(--muted); font-size:11px; }
+.track-text > strong, .track-text > span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.track-text > strong { font-size:13px; font-weight:550; }
+.track-text > span { margin-top:5px; color:var(--muted); font-size:11px; }
 .album-cell { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted); font-size:12px; }
 .numeric { font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted); }
 .cover { position:relative; display:grid; place-items:center; overflow:hidden; flex:none; width:42px; height:42px; border-radius:4px; background:#e5e3d8; color:var(--olive); }
@@ -197,8 +197,8 @@ body[data-view="now"] .player { bottom:0; }
 .toast.visible { opacity:1; transform:translate(-50%,0); }
 /* 清晰、易读的正文与控件字号 */
 .nav-item, .section-head h2 { font-size:15px; }
-.heading p, .track-text span, .now-sub, .switch button, .device-source small, .hint { font-size:13px; }
-.track-text strong, .now-title, .device-source strong, .section-head h2 { font-size:15px; }
+.heading p, .track-text > span, .now-sub, .switch button, .device-source small, .hint { font-size:13px; }
+.track-text > strong, .now-title, .device-source strong, .section-head h2 { font-size:15px; }
 .heading h1 { font-size:30px; }
 .nav-caption, .device-caption, thead, .numeric { font-size:12px; }
 .import, .button-primary, .search input { font-size:14px; }
@@ -287,7 +287,7 @@ body[data-view="now"] .player { bottom:0; }
 @keyframes pet-bubble-pop { from { opacity:0; transform:translateX(-50%) translateY(5px) scale(.85); } to { opacity:1; transform:translateX(-50%) translateY(0) scale(1); } }
 .pet-particles { position:absolute; z-index:2; inset:0; pointer-events:none; overflow:visible; }
 .pet-particle { position:absolute; left:50%; top:42%; line-height:1; pointer-events:none; will-change:transform,opacity; text-shadow:0 2px 6px #ffffffaa; }
-.pet.dragging .pet-body { transform:rotate(var(--pet-tilt,0deg)) scale(var(--pet-sx,1.12),var(--pet-sy,1.12)); transition:transform .06s linear; }
+.pet.dragging .pet-body { transform:rotate(var(--pet-tilt,0deg)) scale(var(--pet-sx,1.12),var(--pet-sy,1.12)); transition:none; }
 .pet.settling .pet-body { animation:pet-settle .62s cubic-bezier(.28,1.6,.45,1); }
 @keyframes pet-settle { 0% { transform:scale(1.18,.82); } 38% { transform:scale(.92,1.14) translateY(-7px); } 68% { transform:scale(1.07,.94); } 100% { transform:scale(1,1); } }
 @media(prefers-reduced-motion:reduce) {
@@ -346,7 +346,7 @@ tbody tr.selected { background:var(--tint); }
 .source-modal { position:fixed; z-index:95; inset:0; display:flex; align-items:center; justify-content:center; padding:18px; background:#292b2755; }
 .source-modal[hidden] { display:none; }
 .source-modal-card { width:min(720px,100%); max-height:86dvh; overflow-y:auto; padding:20px 24px 8px; border:1px solid var(--line); border-radius:14px; background:var(--surface); box-shadow:0 20px 50px #292b2733; }
-.source-modal-head { display:flex; align-items:center; gap:12px; margin-bottom:6px; }
+.source-modal-head { position:sticky; top:0; z-index:2; display:flex; align-items:center; gap:12px; margin-bottom:6px; padding:2px 0 8px; background:var(--surface); }
 .source-modal-head h2 { margin:0; font-size:18px; }
 .source-modal-head .lx-chip { margin-right:auto; }
 .source-modal-head button { color:var(--muted); font-size:13px; }
@@ -531,7 +531,7 @@ img,svg,video { max-width:100%; }
 .password-submit:disabled { opacity:.55; }
 .pw-wrap{position:relative;display:block}.pw-wrap input{padding-right:48px!important}.pw-eye{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;background:none;color:#8a7663;display:grid;place-items:center;cursor:pointer;border-radius:8px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}.pw-eye:hover,.pw-eye:active{color:#c65a2e;background:none}.lx-auth .pw-wrap{flex:1;min-width:0}
 </style>
-  <link rel="stylesheet" href="./mihome.css?v=20261215rename1">
+  <link rel="stylesheet" href="./mihome.css?v=20261219petDrag1">
 </head>
 <body>
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -917,8 +917,8 @@ img,svg,video { max-width:100%; }
           <div class="lx-settings-body">
             <label class="lx-field"><span>服务地址</span><div class="lx-base"><input id="lx-base" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:9527" aria-label="洛雪服务地址"><button type="button" class="lx-act" id="lx-base-save">应用</button></div></label>
             <p class="lx-base-hint" id="lx-base-hint"></p>
-            <label class="lx-field"><span>管理员密码</span><div class="lx-auth"><input id="lx-admin-password" type="password" autocomplete="off" placeholder="上传 / 开关音源需验证" aria-label="洛雪管理员密码"></div></label>
-            <div class="lx-field"><span>公开音源</span><div class="lx-auth"><button type="button" class="lx-refresh" id="lx-source-refresh" aria-label="刷新音源列表" title="刷新音源列表"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button></div></div>
+            <label class="lx-field"><span>管理员密码</span><div class="lx-auth"><input id="lx-admin-password" type="password" autocomplete="off" placeholder="上传 / 开关 / 删除音源需验证" aria-label="洛雪管理员密码"></div></label>
+            <div class="lx-field lx-source-toolbar"><span>公开音源</span><button type="button" class="lx-refresh" id="lx-source-refresh" aria-label="刷新音源列表" title="刷新音源列表"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button></div>
             <ul class="lx-sources" id="lx-sources"></ul>
             <p class="lx-alert" id="lx-source-alert" role="status"></p>
             <div class="lx-import">
@@ -1238,23 +1238,32 @@ img,svg,video { max-width:100%; }
     }
     function clearPendingSpeakerSeek() { clearTimeout(playbackClock.speakerSeekTimer); playbackClock.pendingSpeakerSeek = null; }
     function clearPendingLocalSeek() { clearTimeout(playbackClock.localSeekTimer); playbackClock.pendingLocalSeek = null; }
-    function resetPlaybackClockForTrack() {
+    function resetPlaybackClockForTrack(speakerTrackStarted = false) {
       resetSpeakerClock(); resetLyricClock(); clearPendingSpeakerSeek(); clearPendingLocalSeek();
-      playbackClock.dragging = false; playbackClock.preview = null; playbackClock.trackChangedAt = performance.now();
+      playbackClock.dragging = false; playbackClock.preview = null;
+      // Selecting/restoring an output is not evidence that its song just started.
+      playbackClock.trackChangedAt = speakerTrackStarted ? performance.now() : 0;
     }
     function queuedSpeakerCurrent() {
       return state.queueFinished || state.queueStopped ? null :
         (state.speakerQueue.find((entry) => entry.current) || state.speakerQueue[state.speakerQueueIndex] || null);
     }
     function speakerQueueKey(entry) {
-      return entry ? [entry.queueId || '', entry.index ?? '', entry.audioId || '', entry.title || entry.name || '', entry.artist || ''].join('\u0000') : '';
+      if (!entry) return '';
+      const queueId = entry.queueId || '';
+      const index = entry.index ?? '';
+      const audioId = entry.audioId || '';
+      if (queueId || audioId) return [queueId, index, audioId].join('\u0000');
+      return [index, entry.title || entry.name || '', entry.artist || ''].join('\u0000');
     }
     function speakerTrackKey(detail = state.speakerStatus) {
       const queued = queuedSpeakerCurrent();
       const audioId = detail?.audioId || queued?.audioId || '';
       const title = detail?.title || detail?.name || queued?.title || queued?.name || '';
       if (!audioId && !title && !queued) return '';
-      return [queued?.queueId || '', queued?.index ?? '', audioId, title, detail?.artist || queued?.artist || ''].join('\u0000');
+      if (queued?.queueId || queued?.audioId) return [speakerQueueKey(queued), audioId].join('\u0000');
+      if (audioId) return audioId;
+      return [queued?.index ?? '', title, detail?.artist || queued?.artist || ''].join('\u0000');
     }
     function speakerDuration(detail = state.speakerStatus) {
       return Math.max(0, (detail?.durationMs || queuedSpeakerCurrent()?.durationMs || 0) / 1000);
@@ -1305,6 +1314,8 @@ img,svg,video { max-width:100%; }
       if (!detail) return detail;
       const key = speakerTrackKey(detail);
       const changed = Boolean(playbackClock.speakerKey && key && key !== playbackClock.speakerKey);
+      // Queue/audio identity changes start a transition window; metadata
+      // enrichment for the same queued item does not change either key.
       if (changed) { resetSpeakerClock(); resetLyricClock(); clearPendingSpeakerSeek(); playbackClock.trackChangedAt = performance.now(); }
       const queued = queuedSpeakerCurrent();
       const corresponds = queued && (detail.audioId ? queued.audioId === detail.audioId :
@@ -1427,19 +1438,20 @@ img,svg,video { max-width:100%; }
             lyricScroll.scrollTo({ top: target, behavior: Math.abs(target - lyricScroll.scrollTop) > lyricScroll.clientHeight ? 'auto' : 'smooth' });
           }
         }
-        const hasLyric = active >= 0;
-        const fallbackName = state.nowName || $('now-title').textContent || '♪';
-        const fallbackArtist = state.nowName ? state.nowArtist : ($('now-sub').textContent.split(' · ')[0] || '');
-        const lyricText = hasLyric ? lines[active].text : fallbackName;
-        const nextText = hasLyric ? (active + 1 < lines.length ? lines[active + 1].text : '') : fallbackArtist;
-        if ($('now-lyric').dataset.marqueeText !== lyricText) {
-          setMarqueeText($('now-lyric'), lyricText);
-          $('now-lyric').classList.remove('lyric-swap'); void $('now-lyric').offsetWidth; $('now-lyric').classList.add('lyric-swap');
-        }
-        if ($('now-lyric-next').dataset.marqueeText !== nextText) {
-          setMarqueeText($('now-lyric-next'), nextText);
-          $('now-lyric-next').classList.remove('lyric-swap'); void $('now-lyric-next').offsetWidth; $('now-lyric-next').classList.add('lyric-swap');
-        }
+      }
+      // Metadata can change while lyrics are unavailable or still at index -1.
+      const hasLyric = active >= 0;
+      const fallbackName = state.nowName || $('now-title').textContent || '♪';
+      const fallbackArtist = state.nowName ? state.nowArtist : ($('now-sub').textContent.split(' · ')[0] || '');
+      const lyricText = hasLyric ? lines[active].text : fallbackName;
+      const nextText = hasLyric ? (active + 1 < lines.length ? lines[active + 1].text : '') : fallbackArtist;
+      if ($('now-lyric').dataset.marqueeText !== lyricText) {
+        setMarqueeText($('now-lyric'), lyricText);
+        $('now-lyric').classList.remove('lyric-swap'); void $('now-lyric').offsetWidth; $('now-lyric').classList.add('lyric-swap');
+      }
+      if ($('now-lyric-next').dataset.marqueeText !== nextText) {
+        setMarqueeText($('now-lyric-next'), nextText);
+        $('now-lyric-next').classList.remove('lyric-swap'); void $('now-lyric-next').offsetWidth; $('now-lyric-next').classList.add('lyric-swap');
       }
       // Word-by-word progress inside the active line.
       const line = lines[active], button = buttons[active];
@@ -1826,7 +1838,7 @@ img,svg,video { max-width:100%; }
       const currentEntry = queuedSpeakerCurrent();
       const queueKey = speakerQueueKey(currentEntry);
       if (playbackClock.queueKey && queueKey && queueKey !== playbackClock.queueKey) {
-        resetPlaybackClockForTrack();
+        resetPlaybackClockForTrack(true);
         if (currentEntry) {
           // Immediate fresh clock for the dispatched song; the next
           // poll confirms it instead of carrying the old position.
@@ -2307,7 +2319,7 @@ img,svg,video { max-width:100%; }
       if (name) {
         // Fresh clock for the pushed song: never spread the previous
         // status, which carried its position/duration/audioId over.
-        resetPlaybackClockForTrack();
+        resetPlaybackClockForTrack(true);
         state.speakerStatus = { volume: state.speakerStatus?.volume ?? state.speakerVolume, status: 1,
           audioId: queuedCurrent?.audioId || '', name, title: detail.title || queuedCurrent?.title || name, artist,
           album: queuedCurrent?.album || '', cover: queuedCurrent?.cover || '', lyricId: detail.lyricId || '',
@@ -2801,6 +2813,9 @@ img,svg,video { max-width:100%; }
         }
       };
       pet.addEventListener('pointerdown', (event) => {
+        // Mobile browsers may still start page panning around fixed overlays;
+        // this gesture belongs exclusively to the pet drag.
+        event.preventDefault();
         const rect = pet.getBoundingClientRect();
         drag = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top,
           maxX: innerWidth - rect.width - 4, maxY: innerHeight - rect.height - 4,
@@ -2812,9 +2827,10 @@ img,svg,video { max-width:100%; }
         petBubble.hidden = true;
         delete pet.dataset.expression;
         try { pet.setPointerCapture(event.pointerId); } catch { /* 合成事件无活动指针 */ }
-      }, { passive: true });
+      }, { passive: false });
       pet.addEventListener('pointermove', (event) => {
         if (!drag) return;
+        event.preventDefault();
         const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
         if (!moved && Math.abs(dx) + Math.abs(dy) <= 5) return;
         if (!moved) {
@@ -2829,7 +2845,7 @@ img,svg,video { max-width:100%; }
         drag.lastX = event.clientX; drag.lastY = event.clientY; drag.lastT = now;
         dragLatest = { dx, dy };
         if (!dragRaf) dragRaf = requestAnimationFrame(applyDragFrame);
-      }, { passive: true });
+      }, { passive: false });
       const finishDrag = (cancelled) => {
         if (!drag) return;
         if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; applyDragFrame(); }
@@ -2864,8 +2880,12 @@ img,svg,video { max-width:100%; }
       $('pet-source-settings').addEventListener('click', () => {
         closeMenu();
         sourceModal.hidden = false;
+        const sourceCard = sourceModal.querySelector('.source-modal-card');
+        if (sourceCard) sourceCard.scrollTop = 0;
         window.dispatchEvent(new CustomEvent('online-open'));
-        $('lx-source-refresh').focus();
+        // Keep focus on the visible header control; focusing the refresh button
+        // makes a mobile overflow container scroll past the title and close action.
+        $('source-modal-close').focus();
       });
       $('source-modal-close').addEventListener('click', closeSource);
       sourceModal.addEventListener('pointerdown', (event) => { if (event.target === sourceModal) closeSource(); });
@@ -2902,7 +2922,7 @@ img,svg,video { max-width:100%; }
     paintPlayer();
   </script>
   <script src="./mihome.js?v=20261215rename1" defer></script>
-  <script src="./online.js?v=20261215rename1" defer></script>
+  <script src="./online.js?v=20261219petDrag1" defer></script>
 <script>
 (() => {
   const wrap = document.getElementById('account');

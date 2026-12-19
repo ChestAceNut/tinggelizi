@@ -485,6 +485,36 @@ func (l *lxClient) toggleSource(ctx context.Context, u userIdentity, password, i
 	return nil
 }
 
+func (l *lxClient) deleteSource(ctx context.Context, u userIdentity, password, id string) error {
+	body := map[string]any{"id": id, "username": sourceScope}
+	status, reply, err := l.doAs(ctx, http.MethodPost, "/api/custom-source/delete", nil, body, password, "", "")
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return lxError(status, reply)
+	}
+	var result struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(reply, &result) != nil {
+		return errors.New("LX delete reply is not valid JSON")
+	}
+	if !result.Success {
+		message := result.Message
+		if message == "" {
+			message = result.Error
+		}
+		if message == "" {
+			message = "LX server rejected the delete"
+		}
+		return errors.New(message)
+	}
+	return nil
+}
+
 // decodeSong keeps only display fields; the full platform object stays on the
 // server so the browser cannot feed arbitrary songInfo back into lxserver.
 func decodeSong(source string, raw json.RawMessage) (lxSong, bool) {
