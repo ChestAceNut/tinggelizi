@@ -128,6 +128,9 @@
   let pendingPoll;
   let playback = null;
   let polling = false;
+  // Device samples started before a control must not overwrite its result.
+  let playbackEpoch = 0;
+  let playbackControlInFlight = 0;
   let volumeLevel = 30;
   let volumePendingUntil = 0;
   const clampVolume = (v) => Math.max(0, Math.min(100, Number(v) || 0));
@@ -498,23 +501,24 @@
   }
 
   async function pollPlayback() {
-    if (polling || actionInFlight || pendingPoll || reading) return;
+    if (polling || actionInFlight || pendingPoll || reading || playbackControlInFlight) return;
     if (!account.selected) { setPlayback(null); return; }
     const selected = account.selected;
     const epoch = selectionEpoch;
+    const requestEpoch = playbackEpoch;
     polling = true;
     try {
       const sentAt = performance.now();
       const status = await request('playback');
       if (status && typeof status === 'object') status._rttMs = performance.now() - sentAt;
-      if (epoch !== selectionEpoch || account.selected !== selected) return;
+      if (epoch !== selectionEpoch || account.selected !== selected || requestEpoch !== playbackEpoch) return;
       if (status.selectedDevice && status.selectedDevice !== selected) { readState(); return; }
       const wasOffline = selectedDevice() && selectedDevice().presence !== 'online';
       setPlayback(status);
       alert.textContent = '';
       if (wasOffline) readState(); // server marked it online again
     } catch (error) {
-      if (epoch !== selectionEpoch) return;
+      if (epoch !== selectionEpoch || requestEpoch !== playbackEpoch) return;
       if (error.status === 401) {
         setPlayback(null);
         setTimeout(readState, 0); // Re-sync so an expired sign-in hides the controls.
@@ -529,6 +533,7 @@
       }
     } finally {
       polling = false;
+      if (requestEpoch !== playbackEpoch && !playbackControlInFlight) setTimeout(pollPlayback, 60);
     }
   }
 
@@ -539,14 +544,18 @@
   }
 
   async function control(action, value = 0, seed = false, deviceId = account.selected || '') {
+    playbackEpoch++;
+    playbackControlInFlight++;
     try {
       const result = await request('control', { body: { action, value, seed, deviceId } });
       if (acceptSnapshot(result)) window.dispatchEvent(new CustomEvent('speaker-queue', { detail: result }));
-      setTimeout(pollPlayback, 60);
       return result;
     } catch (error) {
       if (error.status === 401 || error.status === 409 || error.status === 503) readState();
       throw error;
+    } finally {
+      playbackControlInFlight--;
+      if (!playbackControlInFlight) setTimeout(pollPlayback, 60);
     }
   }
 

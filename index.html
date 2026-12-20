@@ -3,12 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0e2233">
+  <meta name="theme-color" content="#f5f4ef">
+  <script>
+    (() => { try { if (localStorage.getItem('tinggelizi.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* storage may be unavailable */ } })();
+  </script>
   <link rel="icon" href="/icon.png?v=20261215rename1" type="image/png">
   <link rel="apple-touch-icon" href="/icon.png?v=20261215rename1">
   <title>听个栗子 · 音乐播放器</title>
   <style>
 :root { color-scheme: light; --paper:#f5f4ef; --surface:#fffefa; --ink:#292b27; --muted:#696c64; --quiet:#696c64; --line:#dedfd5; --soft:#eaeae2; --accent:#b64a34; --accent-dark:#923a28; --tint:#f3e8e1; --olive:#667155; --navy:#3a2415; --gold:#d98a2b; --dock-height:104px; --sidebar:220px; --radius:10px; font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-synthesis:none; }
+:root[data-theme="dark"] { color-scheme: dark; --paper:#151713; --surface:#20231e; --ink:#eef0e7; --muted:#a9ada1; --quiet:#92978b; --line:#3a3f36; --soft:#2b3029; --accent:#e47758; --accent-dark:#f0a087; --tint:#3a2925; --olive:#b1c589; --navy:#efc29e; --gold:#e5b364; }
 * { box-sizing:border-box; }
 html { min-width:320px; background:var(--paper); }
 body { margin:0; color:var(--ink); font-size:16px; -webkit-font-smoothing:antialiased; }
@@ -491,6 +495,10 @@ img,svg,video { max-width:100%; }
 
 /* 账号信息：右上角头像菜单（身份以服务端会话 /api/auth/me 为唯一源头，前端只渲染） */
 .heading-right { display:flex; align-items:center; gap:12px; flex:none; margin-left:auto; }
+.theme-toggle { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:42px; padding:0 12px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted); font-size:12px; white-space:nowrap; transition:background .15s,color .15s,border-color .15s; }
+.theme-toggle:hover { border-color:var(--accent); color:var(--ink); background:var(--soft); }
+.theme-toggle[aria-pressed="true"] { border-color:var(--accent); background:var(--tint); color:var(--ink); }
+.theme-toggle .ico { width:17px; height:17px; }
 .account { position:relative; flex:none; }
 .account-btn { display:flex; align-items:center; gap:9px; min-height:42px; padding:4px 10px 4px 4px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--ink); }
 .account-btn:hover { border-color:var(--accent); }
@@ -509,6 +517,8 @@ img,svg,video { max-width:100%; }
 .account-menu button { display:flex; align-items:center; width:100%; min-height:42px; padding:9px 12px; border-radius:8px; font-size:14px; text-align:left; color:#44473f; }
 .account-menu button:hover { background:var(--soft); color:var(--accent-dark); }
 @media(max-width:680px) {
+  .theme-toggle { width:42px; min-height:44px; padding:0; }
+  .theme-toggle-text { display:none; }
   .account-name { max-width:84px; }
   .account-btn { min-height:44px; }
 }
@@ -531,7 +541,23 @@ img,svg,video { max-width:100%; }
 .password-submit:disabled { opacity:.55; }
 .pw-wrap{position:relative;display:block}.pw-wrap input{padding-right:48px!important}.pw-eye{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;background:none;color:#8a7663;display:grid;place-items:center;cursor:pointer;border-radius:8px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}.pw-eye:hover,.pw-eye:active{color:#c65a2e;background:none}.lx-auth .pw-wrap{flex:1;min-width:0}
 </style>
-  <link rel="stylesheet" href="./mihome.css?v=20261219petDrag1">
+  <style>
+    :root[data-theme="dark"] body { background:var(--paper); }
+    :root[data-theme="dark"] .nav-item { color:var(--muted); }
+    :root[data-theme="dark"] .nav-item[aria-current="page"] { background:var(--soft); color:var(--ink); }
+    :root[data-theme="dark"] .import:hover, :root[data-theme="dark"] .button-primary:hover { background:#41493f; }
+    :root[data-theme="dark"] tbody tr:hover { background:var(--soft); }
+    :root[data-theme="dark"] .cover, :root[data-theme="dark"] .np-art { background:#2b3029; }
+    :root[data-theme="dark"] .lyric-line { color:#858b7e; }
+    :root[data-theme="dark"] .player { background:var(--surface); }
+    :root[data-theme="dark"] input[type="range"]::-webkit-slider-runnable-track, :root[data-theme="dark"] input[type="range"]::-moz-range-track { background:#4b5148; }
+    :root[data-theme="dark"] .switch { background:var(--soft); }
+    :root[data-theme="dark"] .queue-remove { color:var(--quiet); }
+    :root[data-theme="dark"] .pet-tag { background:#30261d; color:#f5d2ae; border-color:#dc7656; }
+    :root[data-theme="dark"] .pet-menu button, :root[data-theme="dark"] .account-menu button { color:var(--ink); }
+    :root[data-theme="dark"] .source-modal { background:#070907b8; }
+  </style>
+  <link rel="stylesheet" href="./mihome.css?v=20261219nightMode1">
 </head>
 <body>
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -545,6 +571,8 @@ img,svg,video { max-width:100%; }
     <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="M10 7h4"/><circle cx="12" cy="14" r="2.7"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.7"/><path d="m15 15 4 4"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.4A8.5 8.5 0 0 1 9.6 3.5 8.5 8.5 0 1 0 20.5 14.4Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></symbol>
     <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 15V4m-4 4 4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M10 17V6l9-2v10m-9-5 9-2"/><ellipse cx="7" cy="17.5" rx="3" ry="2.5"/><ellipse cx="16" cy="14.5" rx="3" ry="2.5"/></symbol>
     <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="2.6"/></symbol>
@@ -613,6 +641,7 @@ img,svg,video { max-width:100%; }
       <header class="heading">
         <div><h1 id="view-title">在线音乐</h1></div>
         <div class="heading-right">
+          <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换夜间模式" aria-pressed="false" title="切换夜间模式"><svg class="ico" aria-hidden="true"><use id="theme-toggle-icon" href="#i-moon"/></svg><span class="theme-toggle-text">夜间模式</span></button>
           <div class="heading-actions" id="lib-head-actions" hidden><button type="button" class="import" id="import"><svg class="ico" aria-hidden="true"><use href="#i-import"/></svg>导入音乐</button></div>
           <div class="account" id="account" hidden>
             <button type="button" class="account-btn" id="account-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" title="账号">
@@ -1251,10 +1280,13 @@ img,svg,video { max-width:100%; }
     function speakerQueueKey(entry) {
       if (!entry) return '';
       const queueId = entry.queueId || '';
-      const index = entry.index ?? '';
       const audioId = entry.audioId || '';
-      if (queueId || audioId) return [queueId, index, audioId].join('\u0000');
-      return [index, entry.title || entry.name || '', entry.artist || ''].join('\u0000');
+      // Index is a render order, not track identity: removing a pending item
+      // before the current one changes it without changing the playing item.
+      // QueueID is unique per enqueue, so repeated audio IDs remain distinct.
+      if (queueId) return `queue:${queueId}`;
+      if (audioId) return `audio:${audioId}`;
+      return `track:${entry.title || entry.name || ''}\u0000${entry.artist || ''}`;
     }
     function speakerTrackKey(detail = state.speakerStatus) {
       const queued = queuedSpeakerCurrent();
@@ -1263,7 +1295,7 @@ img,svg,video { max-width:100%; }
       if (!audioId && !title && !queued) return '';
       if (queued?.queueId || queued?.audioId) return [speakerQueueKey(queued), audioId].join('\u0000');
       if (audioId) return audioId;
-      return [queued?.index ?? '', title, detail?.artist || queued?.artist || ''].join('\u0000');
+      return [title, detail?.artist || queued?.artist || ''].join('\u0000');
     }
     function speakerDuration(detail = state.speakerStatus) {
       return Math.max(0, (detail?.durationMs || queuedSpeakerCurrent()?.durationMs || 0) / 1000);
@@ -2913,6 +2945,33 @@ img,svg,video { max-width:100%; }
       $('queue-pop-clear').addEventListener('click', () => clearUnifiedQueue());
       $('mi-voice')?.addEventListener('change', (event) => { window.__voiceDesired = event.target.checked; if (!event.target.checked) window.__voiceRunning = false; paintOutput(); });
       window.addEventListener('mihome-voice', (event) => { window.__voiceDesired = event.detail.desired; window.__voiceRunning = event.detail.running; paintOutput(); });
+      // Theme preference is browser-local and applies before the first view is painted.
+      (() => {
+        const themeKey = 'tinggelizi.theme';
+        const root = document.documentElement;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        const toggle = $('theme-toggle');
+        const icon = $('theme-toggle-icon');
+        const label = toggle?.querySelector('.theme-toggle-text');
+        const applyTheme = (mode, save) => {
+          const dark = mode === 'dark';
+          root.dataset.theme = dark ? 'dark' : 'light';
+          if (meta) meta.content = dark ? '#151713' : '#f5f4ef';
+          if (icon) icon.setAttribute('href', dark ? '#i-sun' : '#i-moon');
+          if (label) label.textContent = dark ? '日间模式' : '夜间模式';
+          if (toggle) {
+            toggle.setAttribute('aria-pressed', String(dark));
+            toggle.setAttribute('aria-label', dark ? '切换日间模式' : '切换夜间模式');
+            toggle.title = dark ? '切换日间模式' : '切换夜间模式';
+          }
+          if (save) { try { localStorage.setItem(themeKey, dark ? 'dark' : 'light'); } catch { /* storage may be unavailable */ } }
+        };
+        let saved = '';
+        try { saved = localStorage.getItem(themeKey) || ''; } catch { /* 默认浅色 */ }
+        applyTheme(saved === 'dark' ? 'dark' : 'light', false);
+        toggle?.addEventListener('click', () => applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true));
+        addEventListener('storage', (event) => { if (event.key === themeKey) applyTheme(event.newValue === 'dark' ? 'dark' : 'light', false); });
+      })();
     })();
     view(location.hash.slice(1) || 'online');
     paintLoopMode();

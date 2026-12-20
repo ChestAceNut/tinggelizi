@@ -614,3 +614,29 @@ body[data-view="online"] #lx-detail .lx-detail-scroll .pl-detail-songs,
 body[data-view="playlists"] #pl-detail .lx-detail-scroll .pl-detail-songs { flex:none; min-height:0; max-height:none; overflow:visible; padding-right:0; }
 body[data-view="online"] #lx-detail > .lx-pagination,
 body[data-view="playlists"] #pl-detail > .lx-pagination { flex:none; }
+
+/* Night theme overrides for the few legacy light-only accents below. */
+:root[data-theme="dark"] .lx-searchbar { border-color:var(--line); }
+:root[data-theme="dark"] .lx-searchbar input::placeholder { color:var(--quiet); }
+:root[data-theme="dark"] .lx-song:hover,
+:root[data-theme="dark"] .chart-table tbody tr:hover { background:var(--soft); }
+:root[data-theme="dark"] .lx-act { color:var(--muted); }
+:root[data-theme="dark"] .lx-act-primary { border-color:#56654d; background:#34402f; color:#dce9cf; }
+:root[data-theme="dark"] .lx-act-primary:hover:not(:disabled) { background:#3f4d38; }
+:root[data-theme="dark"] .lx-dot { background:#6f766b; }
+:root[data-theme="dark"] .lx-cover { background:#2b3029; }
+:root[data-theme="dark"] .lx-source-delete { color:#e89a84; border-color:#785048; }
+:root[data-theme="dark"] .lx-source-delete:hover:not(:disabled) { color:#ffc0ad; border-color:#a96c5c; background:#3b2522; }
+:root[data-theme="dark"] .mi-device[data-selected="true"] { background:#2a3428; }
+:root[data-theme="dark"] .lx-badge { border-color:#6e4038; background:#3d2522; }
+:root[data-theme="dark"] .chart-source:hover { background:#3a2d25; }
+:root[data-theme="dark"] .chart-source-menu button,
+:root[data-theme="dark"] .chart-board { color:var(--ink); }
+:root[data-theme="dark"] .chart-badge-src { background:#3d2825; }
+:root[data-theme="dark"] .chart-badge-q { background:#3c3522; color:#e5c875; }
+:root[data-theme="dark"] .pl-hero-card { background:linear-gradient(120deg,#3b2b24,#2b3028); }
+:root[data-theme="dark"] .pl-src { background:#20231ee6; color:var(--accent-dark); }
+:root[data-theme="dark"] .pl-plays { background:#000b; }
+:root[data-theme="dark"] .mi-alert,
+:root[data-theme="dark"] .lx-alert,
+:root[data-theme="dark"] .lx-base-hint[data-state="error"] { color:#ef9a86; }
