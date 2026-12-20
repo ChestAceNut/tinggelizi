@@ -338,8 +338,9 @@ button.chart-cell-text { width:100%; }
   .chart-top-actions { margin-left:auto; }
   .chart-play-all { padding:0 14px; }
   .chart-body { grid-template-columns:minmax(0,1fr); }
-  .chart-boards { position:static; display:flex; gap:7px; height:auto; max-height:none; min-height:0; border-bottom-left-radius:0; overflow-x:auto; overflow-y:hidden; padding:10px 12px; border-right:0; border-bottom:1px solid var(--line); scrollbar-width:none; }
+  .chart-boards { position:static; display:flex; gap:7px; height:auto; max-height:none; min-height:0; border-bottom-left-radius:0; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; -webkit-overflow-scrolling:touch; touch-action:pan-y; padding:10px 12px; border-right:0; border-bottom:1px solid var(--line); scrollbar-width:none; cursor:grab; }
   .chart-boards::-webkit-scrollbar { display:none; }
+  .chart-boards.is-dragging { cursor:grabbing; user-select:none; -webkit-user-select:none; }
   .chart-boards li { flex:none; }
   .chart-board { width:auto; min-height:40px; padding:0 14px; border:1px solid var(--line); border-radius:20px; white-space:nowrap; }
   .chart-board .chart-board-num { display:none; }

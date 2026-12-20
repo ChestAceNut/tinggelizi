@@ -565,7 +565,7 @@ func (a *app) playlists(w http.ResponseWriter, r *http.Request) {
 		hasMore = len(list) > 0
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items": items, "source": source, "page": page, "total": total, "hasMore": hasMore,
+		"items": items, "source": source, "page": page, "total": total, "limit": limit, "hasMore": hasMore,
 	})
 }
 

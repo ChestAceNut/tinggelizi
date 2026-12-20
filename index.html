@@ -840,7 +840,7 @@ img,svg,video { max-width:100%; }
             <ul class="pl-grid" id="pl-grid"></ul>
             <p class="lx-empty pl-empty" id="pl-empty">正在加载歌单…</p>
             <nav class="lx-pagination pl-pagination" id="pl-pagination" aria-label="歌单分页" hidden>
-              <button type="button" class="lx-act" id="pl-prev">上一页</button><span id="pl-page">第 1 页</span><button type="button" class="lx-act" id="pl-next">下一页</button>
+              <button type="button" class="lx-act" id="pl-prev">上一页</button><span id="pl-page">第 1 / 1 页</span><button type="button" class="lx-act" id="pl-next">下一页</button>
             </nav>
           </div>
           <div id="pl-detail" hidden></div>
@@ -1689,7 +1689,9 @@ img,svg,video { max-width:100%; }
       document.body.dataset.output = state.output;
       $('side-device-icon').setAttribute('href', local ? '#i-screen' : '#i-speaker');
       const name = state.speaker?.name;
-      $('side-device-name').textContent = local ? '本机播放' : (name || '小爱音箱') + (state.speaker?.presence === 'offline' ? ' · 离线' : '');
+      const outputName = local ? '本机播放' : (name || '小爱音箱') + (state.speaker?.presence === 'offline' ? ' · 离线' : '');
+      $('side-device').title = `当前输出：${local ? '本机' : outputName}`;
+      $('side-device-name').textContent = outputName;
       for (const target of targets) target.querySelector('.check').textContent = target.dataset.output === state.output ? '✓' : '';
       $('vol-label').textContent = speakerMode() ? '音箱音量' : '本机音量';
       const voiceDesired = window.__voiceDesired !== false;

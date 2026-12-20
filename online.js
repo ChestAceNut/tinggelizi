@@ -1018,6 +1018,46 @@ async function queueNextOnSpeaker(song, button) {
     pagination: $('chart-pagination'), pageLabel: $('chart-page-label'),
     first: $('chart-first'), prev: $('chart-prev'), next: $('chart-next'), last: $('chart-last')
   };
+  let chartBoardsPointer = null;
+  let chartBoardsSuppressClick = false;
+  chartEls.boards.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)
+      || chartEls.boards.scrollWidth <= chartEls.boards.clientWidth) return;
+    chartBoardsSuppressClick = false;
+    chartBoardsPointer = { id: event.pointerId, x: event.clientX, y: event.clientY,
+      scrollLeft: chartEls.boards.scrollLeft, dragging: false };
+  });
+  chartEls.boards.addEventListener('pointermove', (event) => {
+    const gesture = chartBoardsPointer;
+    if (!gesture || event.pointerId !== gesture.id) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (!gesture.dragging) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
+      if (Math.abs(dx) <= Math.abs(dy)) { chartBoardsPointer = null; return; }
+      gesture.dragging = true;
+      chartEls.boards.classList.add('is-dragging');
+      try { chartEls.boards.setPointerCapture(event.pointerId); } catch { /* pointer may have ended */ }
+    }
+    chartEls.boards.scrollLeft = gesture.scrollLeft - dx;
+    event.preventDefault();
+  });
+  const endChartBoardsPointer = (event, cancelled = false) => {
+    const gesture = chartBoardsPointer;
+    if (!gesture || (event && event.pointerId !== gesture.id)) return;
+    chartBoardsPointer = null;
+    chartEls.boards.classList.remove('is-dragging');
+    chartBoardsSuppressClick = Boolean(gesture.dragging && !cancelled);
+  };
+  chartEls.boards.addEventListener('pointerup', (event) => endChartBoardsPointer(event));
+  chartEls.boards.addEventListener('pointercancel', (event) => endChartBoardsPointer(event, true));
+  chartEls.boards.addEventListener('click', (event) => {
+    if (!chartBoardsSuppressClick || event.detail === 0) return;
+    chartBoardsSuppressClick = false;
+    if (!event.target.closest?.('.chart-board')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   const chartPlatforms = [['wy', '网易云'], ['tx', 'QQ'], ['kg', '酷狗'], ['kw', '酷我'], ['mg', '咪咕']];
   const chartSrcBadge = { wy: '网易', tx: 'QQ', kg: '酷狗', kw: '酷我', mg: '咪咕' };
   const chartPageSize = 20;
@@ -1368,6 +1408,9 @@ async function queueNextOnSpeaker(song, button) {
       pl.page = Math.max(1, Number(data.page) || page);
       pl.total = Number(data.total) || 0;
       pl.hasMore = Boolean(data.hasMore);
+      const pageSize = Number(data.limit) || 0;
+      const totalPages = pl.total > 0 && pl.total < 99999 && pageSize > 0
+        ? Math.max(1, Math.ceil(pl.total / pageSize)) : 0;
       const heroItem = page === 1 && !pl.q && items.length > 6 ? items[0] : null;
       plEls.hero.hidden = true;
       plEls.hero.replaceChildren();
@@ -1388,7 +1431,7 @@ async function queueNextOnSpeaker(song, button) {
       plEls.empty.hidden = items.length > 0;
       if (!items.length) plEls.empty.textContent = '暂无歌单';
       plEls.pagination.hidden = !(pl.page > 1 || pl.hasMore);
-      plEls.page.textContent = `第 ${pl.page} 页`;
+      plEls.page.textContent = totalPages ? `第 ${pl.page} / ${totalPages} 页` : `第 ${pl.page} 页`;
       plEls.prev.disabled = pl.page <= 1;
       plEls.next.disabled = !pl.hasMore;
       window.scrollTo({ top: 0, behavior: 'auto' });
